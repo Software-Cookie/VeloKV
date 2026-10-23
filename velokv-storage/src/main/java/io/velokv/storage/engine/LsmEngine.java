@@ -8,14 +8,22 @@ import io.velokv.storage.iterator.MergingIterator;
 import io.velokv.storage.iterator.TombstoneFilteringIterator;
 import io.velokv.storage.manifest.Manifest;
 import io.velokv.storage.memtable.MemTable;
+import io.velokv.storage.sstable.SSTableMetadata;
 import io.velokv.storage.sstable.SSTableReader;
 import io.velokv.storage.wal.RecordType;
 import io.velokv.storage.wal.WalRecord;
 import io.velokv.storage.wal.WriteAheadLog;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 
 // Public entry point of the storage module: a single-node LSM-tree key-value store.
 //
@@ -250,6 +258,52 @@ public final class LsmEngine implements AutoCloseable {
           cache == null ? 0 : cache.hitRate());
     } finally {
       holder.release(s);
+    }
+  }
+
+  // Flushes the memtable, then hands the consumer the files of a complete, pinned table set. The
+  // files stay valid (compaction cannot delete them) until the consumer returns. Used to build
+  // state-machine snapshots: SSTables are immutable, so copying them is a consistent checkpoint.
+  public void withCheckpoint(Consumer<List<Path>> consumer) {
+    flush();
+    EngineState s = holder.acquire();
+    try {
+      consumer.accept(s.version().tables().stream().map(SSTableReader::path).toList());
+    } finally {
+      holder.release(s);
+    }
+  }
+
+  // Adds SSTable files written elsewhere (for example received in a snapshot) to an empty engine.
+  // Files are moved into the SSTable directory under their own names and logged in the manifest.
+  public void ingest(List<Path> files) {
+    holder.writeLock.lock();
+    try {
+      holder.ensureWritable();
+      EngineState s = holder.current();
+      if (!s.version().tables().isEmpty() || !s.active().isEmpty() || s.immutable() != null) {
+        throw new IllegalStateException("ingest requires an empty engine");
+      }
+      List<SSTableReader> readers = new ArrayList<>();
+      List<SSTableMetadata> metas = new ArrayList<>();
+      for (Path f : files) {
+        Path target = options.sstDir().resolve(f.getFileName().toString());
+        Files.move(f, target, StandardCopyOption.REPLACE_EXISTING);
+        SSTableReader r = SSTableReader.open(target, cache);
+        readers.add(r);
+        metas.add(r.metadata());
+        manifest.reserveFileIdsUpTo(r.metadata().fileId());
+        nextSequence = Math.max(nextSequence, r.metadata().maxSequence() + 1);
+      }
+      manifest.logEdit(metas, List.of());
+      readers.sort(
+          Comparator.comparingLong((SSTableReader t) -> t.metadata().maxSequence()).reversed());
+      holder.set(new EngineState(s.active(), null, new Version(readers)));
+      s.version().release();
+    } catch (IOException e) {
+      throw new UncheckedIOException("cannot ingest SSTables", e);
+    } finally {
+      holder.writeLock.unlock();
     }
   }
 

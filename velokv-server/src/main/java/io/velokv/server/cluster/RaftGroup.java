@@ -7,6 +7,7 @@ import io.velokv.raft.RaftConfig;
 import io.velokv.raft.RaftNode;
 import io.velokv.raft.log.HardStateStore;
 import io.velokv.raft.log.RaftLog;
+import io.velokv.raft.snapshot.FileSnapshotStore;
 import io.velokv.raft.time.EventLoop;
 import io.velokv.server.config.NodeConfig;
 import io.velokv.server.statemachine.KvStateMachine;
@@ -14,13 +15,8 @@ import io.velokv.server.transport.GrpcRaftTransport;
 import io.velokv.server.transport.PeerChannels;
 import io.velokv.storage.engine.EngineOptions;
 import io.velokv.storage.engine.KeyValue;
-import io.velokv.storage.engine.LsmEngine;
-import java.io.IOException;
-import java.io.UncheckedIOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
@@ -29,14 +25,13 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
-import java.util.stream.Stream;
 
 // One shard's replica on this node: a RaftNode with its event loop and apply thread, its durable
 // Raft log and hard state, and the KV state machine over its own LSM engine.
 //
 // Layout on disk: <data>/shard-<id>/raft (raft.log, raft.state) and <data>/shard-<id>/lsm.
-// The LSM engine runs without a WAL; the Raft log is the durable record of every write and the
-// engine is rebuilt from it on restart (ADR-005).
+// Layout also includes <data>/shard-<id>/snapshots. The LSM engine runs without a WAL: on restart
+// it is rebuilt from the newest snapshot plus the Raft log after it (ADR-005).
 public final class RaftGroup implements AutoCloseable {
 
   private final int id;
@@ -69,15 +64,12 @@ public final class RaftGroup implements AutoCloseable {
   public static RaftGroup open(
       int id, NodeConfig config, PeerChannels channels, Executor callbacks) {
     Path dir = config.dataDir().resolve("shard-" + id);
-    Path lsmDir = dir.resolve("lsm");
-    deleteRecursively(lsmDir);
-    LsmEngine engine =
-        LsmEngine.open(
-            EngineOptions.builder(lsmDir)
+    KvStateMachine sm =
+        new KvStateMachine(
+            EngineOptions.builder(dir.resolve("lsm"))
                 .walEnabled(false)
                 .memTableBytes(config.memTableBytes())
                 .build());
-    KvStateMachine sm = new KvStateMachine(engine);
     RaftLog log = RaftLog.open(dir.resolve("raft"), config.raftFsync());
     HardStateStore hardState = HardStateStore.open(dir.resolve("raft"), config.raftFsync());
     String suffix = id + "-" + config.nodeId();
@@ -95,7 +87,14 @@ public final class RaftGroup implements AutoCloseable {
     RaftNode node =
         new RaftNode(
             raftConfig,
-            new RaftNode.Dependencies(log, hardState, transport, loop, sm, applyThread));
+            new RaftNode.Dependencies(
+                log,
+                hardState,
+                transport,
+                loop,
+                sm,
+                applyThread,
+                new FileSnapshotStore(dir.resolve("snapshots"))));
     return new RaftGroup(id, loop, applyThread, log, sm, node, callbacks);
   }
 
@@ -170,20 +169,6 @@ public final class RaftGroup implements AutoCloseable {
       Thread.currentThread().interrupt();
     }
     log.close();
-    stateMachine.engine().close();
-  }
-
-  // Deletes a directory tree if it exists.
-  static void deleteRecursively(Path dir) {
-    if (!Files.exists(dir)) {
-      return;
-    }
-    try (Stream<Path> walk = Files.walk(dir)) {
-      for (Path p : walk.sorted(Comparator.reverseOrder()).toList()) {
-        Files.delete(p);
-      }
-    } catch (IOException e) {
-      throw new UncheckedIOException("cannot delete " + dir, e);
-    }
+    stateMachine.close();
   }
 }

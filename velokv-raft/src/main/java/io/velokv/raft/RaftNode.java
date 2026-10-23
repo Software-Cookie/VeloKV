@@ -6,8 +6,11 @@ import io.velokv.raft.log.LogEntry;
 import io.velokv.raft.log.RaftLog;
 import io.velokv.raft.message.RaftMessages.AppendEntriesRequest;
 import io.velokv.raft.message.RaftMessages.AppendEntriesResponse;
+import io.velokv.raft.message.RaftMessages.InstallSnapshotRequest;
+import io.velokv.raft.message.RaftMessages.InstallSnapshotResponse;
 import io.velokv.raft.message.RaftMessages.RequestVoteRequest;
 import io.velokv.raft.message.RaftMessages.RequestVoteResponse;
+import io.velokv.raft.snapshot.SnapshotStore;
 import io.velokv.raft.time.RaftScheduler;
 import io.velokv.raft.time.RaftScheduler.Cancellable;
 import io.velokv.raft.transport.RaftTransport;
@@ -42,7 +45,8 @@ public final class RaftNode implements AutoCloseable {
       RaftTransport transport,
       RaftScheduler scheduler,
       StateMachine stateMachine,
-      Executor applyExecutor) {}
+      Executor applyExecutor,
+      SnapshotStore snapshotStore) {}
 
   final RaftConfig config;
   final RaftLog log;
@@ -54,6 +58,7 @@ public final class RaftNode implements AutoCloseable {
   final Applier applier;
   final ProposalBatcher proposals;
   final ReadIndexHandler reads;
+  final SnapshotHandler snapshots;
   final Map<String, FollowerProgress> progress = new ConcurrentHashMap<>();
 
   volatile Role role = Role.FOLLOWER;
@@ -79,6 +84,8 @@ public final class RaftNode implements AutoCloseable {
     this.applier = new Applier(this, deps.stateMachine(), deps.applyExecutor());
     this.proposals = new ProposalBatcher(this);
     this.reads = new ReadIndexHandler(this);
+    this.snapshots =
+        new SnapshotHandler(this, deps.snapshotStore(), deps.stateMachine(), deps.applyExecutor());
   }
 
   // Loads persistent state and starts as a follower with a fresh election timer.
@@ -88,9 +95,9 @@ public final class RaftNode implements AutoCloseable {
           HardState hs = hardState.load();
           currentTerm = hs.term();
           votedFor = hs.votedFor();
-          commitIndex = log.snapshotIndex();
-          lastApplied = log.snapshotIndex();
-          applier.resetTo(lastApplied);
+          long base = snapshots.restoreOnStart();
+          commitIndex = base;
+          applier.resetTo(base);
           becomeFollower(currentTerm, null);
           LOG.info("raft {}/{} started at term {}", config.groupId(), config.nodeId(), currentTerm);
         });
@@ -121,6 +128,31 @@ public final class RaftNode implements AutoCloseable {
   // Handles a RequestVote RPC from a peer; the answer is produced on the event thread.
   public CompletableFuture<RequestVoteResponse> handleRequestVote(RequestVoteRequest request) {
     return onLoop(() -> election.handleRequestVote(request));
+  }
+
+  // Handles one InstallSnapshot chunk from a leader; the answer is produced on the event thread
+  // (after the state machine is restored, for the last chunk).
+  public CompletableFuture<InstallSnapshotResponse> handleInstallSnapshot(
+      InstallSnapshotRequest request) {
+    CompletableFuture<InstallSnapshotResponse> f = new CompletableFuture<>();
+    loop.execute(
+        () -> {
+          if (stopped) {
+            f.completeExceptionally(new IllegalStateException("raft node stopped"));
+            return;
+          }
+          snapshots
+              .handleInstallSnapshot(request)
+              .whenComplete(
+                  (r, e) -> {
+                    if (e != null) {
+                      f.completeExceptionally(e);
+                    } else {
+                      f.complete(r);
+                    }
+                  });
+        });
+    return f;
   }
 
   // Handles an AppendEntries RPC from a leader; the answer is produced on the event thread.
@@ -269,9 +301,10 @@ public final class RaftNode implements AutoCloseable {
     reads.onCommitAdvanced();
   }
 
-  // Called on the event thread after a batch was applied.
+  // Called on the event thread after a batch was applied (or a snapshot restored).
   void onApplied() {
     reads.onApplied(lastApplied);
+    snapshots.maybeTakeSnapshot();
   }
 
   // Returns a point-in-time view of this member.

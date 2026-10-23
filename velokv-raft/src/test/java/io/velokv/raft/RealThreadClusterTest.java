@@ -6,9 +6,12 @@ import io.velokv.raft.log.HardStateStore;
 import io.velokv.raft.log.RaftLog;
 import io.velokv.raft.message.RaftMessages.AppendEntriesRequest;
 import io.velokv.raft.message.RaftMessages.AppendEntriesResponse;
+import io.velokv.raft.message.RaftMessages.InstallSnapshotRequest;
+import io.velokv.raft.message.RaftMessages.InstallSnapshotResponse;
 import io.velokv.raft.message.RaftMessages.RequestVoteRequest;
 import io.velokv.raft.message.RaftMessages.RequestVoteResponse;
 import io.velokv.raft.sim.KvTestStateMachine;
+import io.velokv.raft.snapshot.FileSnapshotStore;
 import io.velokv.raft.time.EventLoop;
 import io.velokv.raft.transport.RaftTransport;
 import java.nio.file.Path;
@@ -51,6 +54,16 @@ class RealThreadClusterTest {
             ? CompletableFuture.failedFuture(new IllegalStateException("down"))
             : n.handleAppendEntries(r);
       }
+
+      // Delivers a snapshot chunk in-process.
+      @Override
+      public CompletableFuture<InstallSnapshotResponse> installSnapshot(
+          String peer, InstallSnapshotRequest r) {
+        RaftNode n = nodes.get(peer);
+        return n == null
+            ? CompletableFuture.failedFuture(new IllegalStateException("down"))
+            : n.handleInstallSnapshot(r);
+      }
     };
   }
 
@@ -71,7 +84,8 @@ class RealThreadClusterTest {
                 transport(),
                 loop,
                 new KvTestStateMachine(),
-                loop::execute));
+                loop::execute,
+                new FileSnapshotStore(dir.resolve(id).resolve("snapshots"))));
     nodes.put(id, node);
     node.start();
     return node;

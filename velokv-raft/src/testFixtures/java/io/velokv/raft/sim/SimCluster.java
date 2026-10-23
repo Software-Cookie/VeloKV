@@ -5,6 +5,7 @@ import io.velokv.raft.RaftNode;
 import io.velokv.raft.Role;
 import io.velokv.raft.log.HardStateStore;
 import io.velokv.raft.log.RaftLog;
+import io.velokv.raft.snapshot.MemorySnapshotStore;
 import io.velokv.raft.time.RaftScheduler;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -23,6 +24,7 @@ public final class SimCluster {
     final RaftConfig config;
     final RaftLog log = RaftLog.inMemory();
     final HardStateStore hardState = HardStateStore.inMemory();
+    final MemorySnapshotStore snapshots = new MemorySnapshotStore();
     RaftNode node;
     KvTestStateMachine stateMachine;
     boolean up;
@@ -40,6 +42,11 @@ public final class SimCluster {
     // Returns the member's durable log.
     public RaftLog log() {
       return log;
+    }
+
+    // Returns the member's durable snapshot store.
+    public MemorySnapshotStore snapshots() {
+      return snapshots;
     }
 
     // Returns the member's durable term and vote.
@@ -134,7 +141,8 @@ public final class SimCluster {
             network.transportFor(id),
             scheduler,
             m.stateMachine,
-            scheduler::execute);
+            scheduler::execute,
+            m.snapshots);
     m.node = new RaftNode(m.config, deps);
     m.up = true;
     network.attach(id, m.node);

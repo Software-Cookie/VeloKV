@@ -11,6 +11,9 @@ import java.util.concurrent.TimeUnit;
 // a failed future quickly; Raft simply retries on the next heartbeat.
 public final class GrpcRaftTransport implements RaftTransport {
 
+  // Deadline for one snapshot chunk (the receiver may restore the state machine before replying).
+  static final long SNAPSHOT_TIMEOUT_MILLIS = 30_000;
+
   private final int groupId;
   private final PeerChannels channels;
   private final long voteTimeoutMillis;
@@ -46,6 +49,16 @@ public final class GrpcRaftTransport implements RaftTransport {
       String peer, RaftMessages.AppendEntriesRequest request) {
     CompletableFuture<io.velokv.proto.AppendEntriesResponse> f = new CompletableFuture<>();
     stub(peer, appendTimeoutMillis).appendEntries(RaftCodec.toProto(groupId, request), observer(f));
+    return watch(peer, f).thenApply(RaftCodec::fromProto);
+  }
+
+  // Sends one snapshot chunk; chunks can be large, so the deadline is generous.
+  @Override
+  public CompletableFuture<RaftMessages.InstallSnapshotResponse> installSnapshot(
+      String peer, RaftMessages.InstallSnapshotRequest request) {
+    CompletableFuture<io.velokv.proto.InstallSnapshotResponse> f = new CompletableFuture<>();
+    stub(peer, SNAPSHOT_TIMEOUT_MILLIS)
+        .installSnapshot(RaftCodec.toProto(groupId, request), observer(f));
     return watch(peer, f).thenApply(RaftCodec::fromProto);
   }
 

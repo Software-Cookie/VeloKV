@@ -2,6 +2,8 @@ package io.velokv.raft.transport;
 
 import io.velokv.raft.message.RaftMessages.AppendEntriesRequest;
 import io.velokv.raft.message.RaftMessages.AppendEntriesResponse;
+import io.velokv.raft.message.RaftMessages.InstallSnapshotRequest;
+import io.velokv.raft.message.RaftMessages.InstallSnapshotResponse;
 import io.velokv.raft.message.RaftMessages.RequestVoteRequest;
 import io.velokv.raft.message.RaftMessages.RequestVoteResponse;
 import java.util.concurrent.CompletableFuture;
@@ -17,4 +19,8 @@ public interface RaftTransport {
   // Sends an AppendEntries request to a peer and returns a future for the reply.
   CompletableFuture<AppendEntriesResponse> appendEntries(
       String peerId, AppendEntriesRequest request);
+
+  // Sends one snapshot chunk to a peer and returns a future for the reply.
+  CompletableFuture<InstallSnapshotResponse> installSnapshot(
+      String peerId, InstallSnapshotRequest request);
 }

@@ -86,3 +86,15 @@ A dated diary of what was built in each phase, what was learned, and the bugs hi
 - A divergent-log test must keep each node's stored term at least as high as its newest log term, or it builds states real Raft can never reach.
 
 **Bugs hit:** (1) the divergent-log test assumed one particular node had to win, but with no committed entries any sufficiently up-to-date node may win; (2) the restarted node in the integration test was blocked by gRPC reconnect backoff.
+
+## 2026-10-24 — Phase 7: snapshots and recovery
+
+**Built:** file and in-memory snapshot stores (temp file + fsync + atomic rename), snapshot taking on the apply thread, log compaction, chunked InstallSnapshot (512 KB chunks) with restart-from-zero on any mismatch, restore on startup, LSM checkpoint (flush + pinned immutable SSTables) and ingest, and a snapshot archive of SSTables plus the session table.
+
+**Learned:**
+- A snapshot must be labelled with the index the state machine *actually* reflects. Several apply batches can be queued at once, so the label is taken on the apply thread, not from the event loop's `lastApplied`.
+- Immutable SSTables make checkpoints cheap and consistent: flush the memtable, pin the current table set, copy the files.
+- The session table must be part of the snapshot, otherwise a retry arriving after a snapshot install would be applied twice.
+- A follower that already holds the snapshot's last entry keeps the log suffix after it; otherwise it discards its whole log.
+
+**Bug hit:** a test waited for the follower's data to appear and then checked its log, but the restore (apply thread) finishes before the log is reset (event thread). Waiting for both conditions fixed it.

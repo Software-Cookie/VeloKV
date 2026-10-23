@@ -55,10 +55,11 @@ final class ReplicationHandler {
     if (p == null || p.inFlight || node.role != Role.LEADER) {
       return;
     }
-    long prevIndex = p.nextIndex - 1;
-    if (!node.log.hasTermAt(prevIndex)) {
+    if (p.nextIndex <= node.log.snapshotIndex()) {
+      node.snapshots.sendSnapshot(peer, p);
       return;
     }
+    long prevIndex = p.nextIndex - 1;
     List<LogEntry> entries =
         node.log.entriesFrom(
             p.nextIndex, node.config.maxEntriesPerAppend(), node.config.maxBytesPerAppend());
@@ -155,6 +156,9 @@ final class ReplicationHandler {
       node.resetElectionTimer();
     }
     node.lastLeaderContactMillis = node.loop.nowMillis();
+    if (node.snapshots.installing) {
+      return new AppendEntriesResponse(node.currentTerm, false, 0, 0, node.log.lastIndex() + 1);
+    }
 
     long prevIndex = req.prevLogIndex();
     List<LogEntry> entries = req.entries();

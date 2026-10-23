@@ -3,6 +3,8 @@ package io.velokv.server.transport;
 import com.google.protobuf.ByteString;
 import io.velokv.proto.AppendEntriesRequest;
 import io.velokv.proto.AppendEntriesResponse;
+import io.velokv.proto.InstallSnapshotRequest;
+import io.velokv.proto.InstallSnapshotResponse;
 import io.velokv.proto.LogEntry;
 import io.velokv.proto.RequestVoteRequest;
 import io.velokv.proto.RequestVoteResponse;
@@ -85,6 +87,42 @@ final class RaftCodec {
         r.getPrevLogTerm(),
         entries,
         r.getLeaderCommit());
+  }
+
+  // Converts a snapshot chunk to protobuf for the given group.
+  static InstallSnapshotRequest toProto(int groupId, RaftMessages.InstallSnapshotRequest r) {
+    return InstallSnapshotRequest.newBuilder()
+        .setGroupId(groupId)
+        .setTerm(r.term())
+        .setLeaderId(r.leaderId())
+        .setLastIncludedIndex(r.lastIncludedIndex())
+        .setLastIncludedTerm(r.lastIncludedTerm())
+        .setOffset(r.offset())
+        .setData(ByteString.copyFrom(r.data()))
+        .setDone(r.done())
+        .build();
+  }
+
+  // Converts a protobuf snapshot chunk to the raft record.
+  static RaftMessages.InstallSnapshotRequest fromProto(InstallSnapshotRequest r) {
+    return new RaftMessages.InstallSnapshotRequest(
+        r.getTerm(),
+        r.getLeaderId(),
+        r.getLastIncludedIndex(),
+        r.getLastIncludedTerm(),
+        r.getOffset(),
+        r.getData().toByteArray(),
+        r.getDone());
+  }
+
+  // Converts a snapshot chunk response to protobuf.
+  static InstallSnapshotResponse toProto(RaftMessages.InstallSnapshotResponse r) {
+    return InstallSnapshotResponse.newBuilder().setTerm(r.term()).setSuccess(r.success()).build();
+  }
+
+  // Converts a protobuf snapshot chunk response to the raft record.
+  static RaftMessages.InstallSnapshotResponse fromProto(InstallSnapshotResponse r) {
+    return new RaftMessages.InstallSnapshotResponse(r.getTerm(), r.getSuccess());
   }
 
   // Converts an AppendEntries response to protobuf.

@@ -32,6 +32,9 @@ final class Applier {
   private final Executor executor;
   private final NavigableMap<Long, Pending> pending = new TreeMap<>();
   private long queuedIndex;
+  // Index and term of the last entry the state machine holds; touched only on the apply thread.
+  private long smIndex;
+  private long smTerm;
 
   // Creates the applier for a node.
   Applier(RaftNode node, StateMachine stateMachine, Executor executor) {
@@ -40,9 +43,25 @@ final class Applier {
     this.executor = executor;
   }
 
-  // Sets the index already reflected in the state machine (at start or after a snapshot).
+  // Sets the index already handed to (or reflected in) the state machine.
   void resetTo(long appliedIndex) {
-    queuedIndex = appliedIndex;
+    queuedIndex = Math.max(queuedIndex, appliedIndex);
+  }
+
+  // Apply thread: records that a snapshot restore made the state machine reflect index/term.
+  void markRestored(long index, long term) {
+    smIndex = index;
+    smTerm = term;
+  }
+
+  // Apply thread: returns the index of the last entry in the state machine.
+  long stateMachineIndex() {
+    return smIndex;
+  }
+
+  // Apply thread: returns the term of the last entry in the state machine.
+  long stateMachineTerm() {
+    return smTerm;
   }
 
   // Registers a future for the entry proposed at this index and term.
@@ -70,6 +89,8 @@ final class Applier {
         LogEntry e = batch.get(i);
         results[i] =
             e.type() == LogEntry.Type.COMMAND ? stateMachine.apply(e.index(), e.data()) : null;
+        smIndex = e.index();
+        smTerm = e.term();
       }
     } catch (RuntimeException e) {
       LOG.error("state machine failed; stopping raft node {}", node.config.nodeId(), e);
@@ -93,7 +114,7 @@ final class Applier {
         p.future().completeExceptionally(new NotLeaderException(node.leaderId));
       }
     }
-    node.lastApplied = batch.get(batch.size() - 1).index();
+    node.lastApplied = Math.max(node.lastApplied, batch.get(batch.size() - 1).index());
     node.onApplied();
     scheduleApply();
   }

@@ -6,6 +6,8 @@ import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -25,6 +27,7 @@ public final class KvTestStateMachine implements StateMachine {
   private final Map<String, String> data = new TreeMap<>();
   private final Map<String, Map<Long, String>> sessions = new HashMap<>();
   private final List<Long> appliedIndexes = new ArrayList<>();
+  private int snapshotsRestored;
 
   // Encodes a PUT command.
   public static byte[] put(String clientId, long seq, String key, String value) {
@@ -88,6 +91,55 @@ public final class KvTestStateMachine implements StateMachine {
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }
+  }
+
+  // Writes all data and sessions.
+  @Override
+  public synchronized void writeSnapshot(OutputStream os) throws IOException {
+    DataOutputStream out = new DataOutputStream(os);
+    out.writeInt(data.size());
+    for (Map.Entry<String, String> e : data.entrySet()) {
+      out.writeUTF(e.getKey());
+      out.writeUTF(e.getValue());
+    }
+    out.writeInt(sessions.size());
+    for (Map.Entry<String, Map<Long, String>> s : sessions.entrySet()) {
+      out.writeUTF(s.getKey());
+      out.writeInt(s.getValue().size());
+      for (Map.Entry<Long, String> r : new TreeMap<>(s.getValue()).entrySet()) {
+        out.writeLong(r.getKey());
+        out.writeUTF(r.getValue());
+      }
+    }
+    out.flush();
+  }
+
+  // Replaces all data and sessions with a snapshot.
+  @Override
+  public synchronized void restoreSnapshot(InputStream is) throws IOException {
+    DataInputStream in = new DataInputStream(is);
+    data.clear();
+    sessions.clear();
+    int n = in.readInt();
+    for (int i = 0; i < n; i++) {
+      data.put(in.readUTF(), in.readUTF());
+    }
+    int clients = in.readInt();
+    for (int i = 0; i < clients; i++) {
+      String id = in.readUTF();
+      int count = in.readInt();
+      Map<Long, String> results = new HashMap<>();
+      for (int j = 0; j < count; j++) {
+        results.put(in.readLong(), in.readUTF());
+      }
+      sessions.put(id, results);
+    }
+    snapshotsRestored++;
+  }
+
+  // Returns how many times a snapshot was restored into this instance.
+  public synchronized int snapshotsRestored() {
+    return snapshotsRestored;
   }
 
   // Returns the current value of a key, or null.

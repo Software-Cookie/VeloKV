@@ -28,6 +28,7 @@ final class TestCluster implements AutoCloseable {
   private final Map<String, ManagedChannel> channels = new LinkedHashMap<>();
   private final Path dir;
   private final int shards;
+  final Properties extra = new Properties();
 
   // Reserves ports for size nodes under the given data directory.
   TestCluster(Path dir, int size, int shards) {
@@ -58,6 +59,7 @@ final class TestCluster implements AutoCloseable {
     p.setProperty("peers", String.join(",", peers));
     p.setProperty("shards", Integer.toString(shards));
     p.setProperty("raft.fsync", "false");
+    p.putAll(extra);
     return NodeConfig.fromProperties(p, Map.of());
   }
 

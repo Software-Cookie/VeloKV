@@ -3,6 +3,8 @@ package io.velokv.raft.sim;
 import io.velokv.raft.RaftNode;
 import io.velokv.raft.message.RaftMessages.AppendEntriesRequest;
 import io.velokv.raft.message.RaftMessages.AppendEntriesResponse;
+import io.velokv.raft.message.RaftMessages.InstallSnapshotRequest;
+import io.velokv.raft.message.RaftMessages.InstallSnapshotResponse;
 import io.velokv.raft.message.RaftMessages.RequestVoteRequest;
 import io.velokv.raft.message.RaftMessages.RequestVoteResponse;
 import io.velokv.raft.transport.RaftTransport;
@@ -106,6 +108,13 @@ public final class SimNetwork {
       public CompletableFuture<AppendEntriesResponse> appendEntries(
           String peer, AppendEntriesRequest r) {
         return send(from, peer, n -> n.handleAppendEntries(r));
+      }
+
+      // Sends a snapshot chunk through the simulated network.
+      @Override
+      public CompletableFuture<InstallSnapshotResponse> installSnapshot(
+          String peer, InstallSnapshotRequest r) {
+        return send(from, peer, n -> n.handleInstallSnapshot(r));
       }
     };
   }

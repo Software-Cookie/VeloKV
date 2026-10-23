@@ -170,6 +170,11 @@ public final class Manifest implements AutoCloseable {
     }
   }
 
+  // Makes sure future file ids are larger than the given id (used when ingesting files).
+  public void reserveFileIdsUpTo(long id) {
+    nextFileId.accumulateAndGet(id + 1, Math::max);
+  }
+
   // Returns the next unique file id for a new SSTable.
   public long nextFileId() {
     return nextFileId.getAndIncrement();

@@ -4,6 +4,8 @@ import io.grpc.Status;
 import io.grpc.stub.StreamObserver;
 import io.velokv.proto.AppendEntriesRequest;
 import io.velokv.proto.AppendEntriesResponse;
+import io.velokv.proto.InstallSnapshotRequest;
+import io.velokv.proto.InstallSnapshotResponse;
 import io.velokv.proto.RaftServiceGrpc;
 import io.velokv.proto.RequestVoteRequest;
 import io.velokv.proto.RequestVoteResponse;
@@ -42,6 +44,18 @@ public final class RaftServiceImpl extends RaftServiceGrpc.RaftServiceImplBase {
       return;
     }
     reply(node.handleAppendEntries(RaftCodec.fromProto(req)), RaftCodec::toProto, obs);
+  }
+
+  // Finds the Raft group, hands it the snapshot chunk, and replies with its answer.
+  @Override
+  public void installSnapshot(
+      InstallSnapshotRequest req, StreamObserver<InstallSnapshotResponse> obs) {
+    RaftNode node = groups.apply(req.getGroupId());
+    if (node == null) {
+      obs.onError(unknownGroup(req.getGroupId()));
+      return;
+    }
+    reply(node.handleInstallSnapshot(RaftCodec.fromProto(req)), RaftCodec::toProto, obs);
   }
 
   // Builds the error for a group this node does not host.

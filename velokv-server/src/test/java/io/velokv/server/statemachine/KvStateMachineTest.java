@@ -9,7 +9,6 @@ import io.velokv.proto.KvCommand;
 import io.velokv.proto.KvResult;
 import io.velokv.proto.PutOp;
 import io.velokv.storage.engine.EngineOptions;
-import io.velokv.storage.engine.LsmEngine;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
@@ -23,18 +22,16 @@ import org.junit.jupiter.api.io.TempDir;
 class KvStateMachineTest {
 
   @TempDir Path dir;
-  private LsmEngine engine;
   private KvStateMachine sm;
 
   @BeforeEach
   void open() {
-    engine = LsmEngine.open(EngineOptions.builder(dir).walEnabled(false).build());
-    sm = new KvStateMachine(engine);
+    sm = new KvStateMachine(EngineOptions.builder(dir.resolve("a")).walEnabled(false).build());
   }
 
   @AfterEach
   void close() {
-    engine.close();
+    sm.close();
   }
 
   // Builds a put command.
@@ -84,7 +81,7 @@ class KvStateMachineTest {
     assertThat(apply(3, del).getOk()).isTrue();
     assertThat(apply(4, casAbsent("c", 4, "k", "x")).getCasSucceeded()).isTrue();
     assertThat(sm.scan(new byte[0], new byte[0], 10)).hasSize(1);
-    assertThat(sm.engine()).isSameAs(engine);
+    assertThat(sm.engine().tableCount()).isZero();
   }
 
   @Test
@@ -98,6 +95,42 @@ class KvStateMachineTest {
     // Commands without a client id are not de-duplicated.
     assertThat(apply(4, put("", 0, "anon", "1")).getOk()).isTrue();
     assertThat(sm.sessionCount()).isEqualTo(2);
+  }
+
+  @Test
+  void snapshotRoundTripMovesDataAndSessionsToAnotherReplica() throws Exception {
+    for (int i = 0; i < 500; i++) {
+      apply(i + 1, put("c", i, "key" + i, "value" + i));
+    }
+    sm.engine().flush();
+    for (int i = 500; i < 600; i++) {
+      apply(i + 1, put("c", i, "key" + i, "value" + i));
+    }
+    ByteArrayOutputStream snapshot = new ByteArrayOutputStream();
+    sm.writeSnapshot(snapshot);
+    try (KvStateMachine other =
+        new KvStateMachine(EngineOptions.builder(dir.resolve("b")).walEnabled(false).build())) {
+      other.apply(1, put("x", 1, "stale", "gone"));
+      other.restoreSnapshot(new ByteArrayInputStream(snapshot.toByteArray()));
+      assertThat(other.scan(new byte[0], new byte[0], 10_000)).hasSize(600);
+      assertThat(other.get(ByteString.copyFromUtf8("stale").toByteArray())).isEmpty();
+      // The session table came along: replaying an old command returns the cached result.
+      assertThat(KvResult.parseFrom(other.apply(700, put("c", 3, "key3", "changed"))).getOk())
+          .isTrue();
+      assertThat(other.get(ByteString.copyFromUtf8("key3").toByteArray()).map(String::new))
+          .contains("value3");
+      // New writes continue on top of the restored state.
+      other.apply(701, put("c", 1000, "fresh", "1"));
+      assertThat(other.scan(new byte[0], new byte[0], 10_000)).hasSize(601);
+    }
+    byte[] corrupt = snapshot.toByteArray();
+    corrupt[0] = 0;
+    try (KvStateMachine third =
+        new KvStateMachine(EngineOptions.builder(dir.resolve("c")).walEnabled(false).build())) {
+      org.assertj.core.api.Assertions.assertThatThrownBy(
+              () -> third.restoreSnapshot(new ByteArrayInputStream(corrupt)))
+          .isInstanceOf(java.io.IOException.class);
+    }
   }
 
   @Test
