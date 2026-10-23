@@ -49,3 +49,15 @@ A dated diary of what was built in each phase, what was learned, and the bugs hi
 - Measured: write amplification 1.85 (2.85 with the WAL), space amplification 2.42 for an overwrite-heavy workload.
 
 **Bug hit:** `flush()` returned after the new table was installed but before old WAL segments were trimmed, so a test that counted WAL files right after `flush()` was flaky. Trimming the WAL before installing the table fixes the ordering and is equally safe.
+
+## 2026-10-24 — Phase 4: protobuf, gRPC server, CLI
+
+**Built:** protobuf definitions for the KV, Raft and admin services plus the replicated command format; the gRPC server (virtual-thread handlers, deadline interceptor, graceful shutdown, error mapping with routing trailers); a standalone backend over one LSM engine; the `velokv` picocli CLI (put, get, del, scan, cas, cluster status) and a client library.
+
+**Learned:**
+- Routing hints (leader address, shard id) belong in gRPC trailing metadata so every RPC can carry them without changing its response message.
+- A server-side default deadline guarantees no request can hang forever even if a client forgets to set one; a call that arrives already expired is rejected before doing any work.
+- `shutdown()` then `awaitTermination()` lets in-flight calls finish; only after the grace period does `shutdownNow()` cancel them. Storage closes last.
+- picocli prints ANSI colours when it thinks the terminal supports them; tests should not depend on exact formatting.
+
+**Bug hit:** large shell heredocs failed to parse in the tool environment, so files were written directly instead. A unit-test assertion matched on "Usage: velokv" and failed because the help text contains colour escape codes.

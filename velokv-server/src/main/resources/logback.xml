@@ -1,0 +1,26 @@
+<configuration>
+  <!--
+    Console logging. Set VELOKV_LOG_FORMAT=json (as the Docker images do) to get one JSON object
+    per line, ready for Loki / Elasticsearch / CloudWatch. The default is a readable text format.
+  -->
+  <property name="LOG_FORMAT" value="${VELOKV_LOG_FORMAT:-text}"/>
+
+  <appender name="text" class="ch.qos.logback.core.ConsoleAppender">
+    <encoder>
+      <pattern>%d{HH:mm:ss.SSS} %-5level [%thread] %logger{30} - %msg%n</pattern>
+    </encoder>
+  </appender>
+
+  <appender name="json" class="ch.qos.logback.core.ConsoleAppender">
+    <encoder class="net.logstash.logback.encoder.LogstashEncoder">
+      <customFields>{"service":"velokv","node":"${VELOKV_NODE_ID:-n1}"}</customFields>
+    </encoder>
+  </appender>
+
+  <logger name="io.grpc" level="WARN"/>
+  <logger name="io.velokv" level="${VELOKV_LOG_LEVEL:-INFO}"/>
+
+  <root level="INFO">
+    <appender-ref ref="${LOG_FORMAT:-text}" />
+  </root>
+</configuration>

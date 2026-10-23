@@ -1,0 +1,69 @@
+syntax = "proto3";
+
+package velokv.v1;
+
+option java_package = "io.velokv.proto";
+option java_multiple_files = true;
+option java_outer_classname = "AdminProto";
+
+// Operational API used by the CLI, the dashboard and smart clients.
+service AdminService {
+  // Live Raft and health state of every shard hosted by this node.
+  rpc ClusterStatus(ClusterStatusRequest) returns (ClusterStatusResponse);
+  // Static routing information: shard count, virtual nodes, node addresses, leader hints.
+  rpc ClusterConfig(ClusterConfigRequest) returns (ClusterConfigResponse);
+}
+
+message ClusterStatusRequest {}
+
+message PeerStatus {
+  string node_id = 1;
+  uint64 match_index = 2;
+  uint64 next_index = 3;
+  int64 millis_since_contact = 4;
+}
+
+message ShardStatus {
+  int32 shard_id = 1;
+  string role = 2;
+  uint64 term = 3;
+  string leader_id = 4;
+  uint64 commit_index = 5;
+  uint64 last_applied = 6;
+  uint64 last_log_index = 7;
+  uint64 snapshot_index = 8;
+  repeated PeerStatus peers = 9;
+  uint64 sstable_count = 10;
+}
+
+message NodeMetrics {
+  uint64 ops_total = 1;
+  uint64 writes_total = 2;
+  uint64 reads_total = 3;
+  double p50_latency_ms = 4;
+  double p99_latency_ms = 5;
+  uint64 errors_total = 6;
+}
+
+message ClusterStatusResponse {
+  string node_id = 1;
+  string address = 2;
+  int64 uptime_millis = 3;
+  repeated ShardStatus shards = 4;
+  NodeMetrics metrics = 5;
+}
+
+message ClusterConfigRequest {}
+
+message NodeInfo {
+  string node_id = 1;
+  string address = 2;
+}
+
+message ClusterConfigResponse {
+  int32 shard_count = 1;
+  int32 virtual_nodes = 2;
+  repeated NodeInfo nodes = 3;
+  // shard id -> node id of the leader as known by the answering node.
+  map<int32, string> leaders = 4;
+}

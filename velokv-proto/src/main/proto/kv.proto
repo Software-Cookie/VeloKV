@@ -1,0 +1,88 @@
+syntax = "proto3";
+
+package velokv.v1;
+
+option java_package = "io.velokv.proto";
+option java_multiple_files = true;
+option java_outer_classname = "KvProto";
+
+// Client-facing key-value API. Keys are 1 byte to 1 KB, values at most 1 MB.
+//
+// Errors are reported as gRPC status codes. Routing hints travel in trailing metadata:
+//   velokv-error  : NOT_LEADER | WRONG_SHARD | NO_LEADER
+//   velokv-leader : address (host:port) of the current leader, when known
+//   velokv-shard  : the shard that owns the key
+service KvService {
+  rpc Put(PutRequest) returns (PutResponse);
+  rpc Get(GetRequest) returns (GetResponse);
+  rpc Delete(DeleteRequest) returns (DeleteResponse);
+  rpc Scan(ScanRequest) returns (ScanResponse);
+  rpc Cas(CasRequest) returns (CasResponse);
+}
+
+// Identifies a write for exactly-once semantics: a retry reuses the same client id and sequence.
+// shard_id is the shard the client believes owns the key, or -1 to let the server decide.
+message RequestHeader {
+  string client_id = 1;
+  uint64 sequence = 2;
+  int32 shard_id = 3;
+}
+
+message PutRequest {
+  RequestHeader header = 1;
+  bytes key = 2;
+  bytes value = 3;
+}
+
+message PutResponse {}
+
+message GetRequest {
+  bytes key = 1;
+  int32 shard_id = 2;
+}
+
+message GetResponse {
+  bool found = 1;
+  bytes value = 2;
+}
+
+message DeleteRequest {
+  RequestHeader header = 1;
+  bytes key = 2;
+}
+
+message DeleteResponse {}
+
+// Returns live keys with start_key <= key < end_key (empty end_key = no upper bound) from one
+// shard. Smart clients send one request per shard and merge the results.
+message ScanRequest {
+  bytes start_key = 1;
+  bytes end_key = 2;
+  uint32 limit = 3;
+  int32 shard_id = 4;
+}
+
+message KeyValue {
+  bytes key = 1;
+  bytes value = 2;
+}
+
+message ScanResponse {
+  repeated KeyValue entries = 1;
+}
+
+// Compare-and-set: applies only if the current value equals `expected`
+// (or the key is absent when expect_absent is true). delete=true removes the key instead of
+// writing new_value.
+message CasRequest {
+  RequestHeader header = 1;
+  bytes key = 2;
+  bool expect_absent = 3;
+  bytes expected = 4;
+  bool delete = 5;
+  bytes new_value = 6;
+}
+
+message CasResponse {
+  bool succeeded = 1;
+}

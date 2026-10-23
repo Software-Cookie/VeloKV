@@ -61,11 +61,13 @@ public final class MemTable {
   public Iterator<KeyEntry> iterator(byte[] start, byte[] end) {
     Iterator<Map.Entry<byte[], Entry>> it = list.iterator(start, end);
     return new Iterator<>() {
+      // Returns true while the skip-list iterator has more entries.
       @Override
       public boolean hasNext() {
         return it.hasNext();
       }
 
+      // Wraps the next skip-list entry as a KeyEntry.
       @Override
       public KeyEntry next() {
         Map.Entry<byte[], Entry> e = it.next();

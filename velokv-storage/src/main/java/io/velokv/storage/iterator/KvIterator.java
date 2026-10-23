@@ -26,21 +26,25 @@ public interface KvIterator {
     return new KvIterator() {
       private KeyEntry current = source.hasNext() ? source.next() : null;
 
+      // Returns true while a current pair exists.
       @Override
       public boolean isValid() {
         return current != null;
       }
 
+      // Returns the current key.
       @Override
       public byte[] key() {
         return valid().key();
       }
 
+      // Returns the current entry.
       @Override
       public Entry entry() {
         return valid().entry();
       }
 
+      // Advances to the next pair from the source.
       @Override
       public void next() {
         valid();

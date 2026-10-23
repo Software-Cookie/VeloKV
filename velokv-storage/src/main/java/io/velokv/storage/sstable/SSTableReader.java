@@ -147,11 +147,13 @@ public final class SSTableReader implements AutoCloseable {
         return e;
       }
 
+      // Returns true while an entry inside the range is buffered.
       @Override
       public boolean hasNext() {
         return next != null;
       }
 
+      // Returns the buffered entry and loads the following one.
       @Override
       public KeyEntry next() {
         if (next == null) {

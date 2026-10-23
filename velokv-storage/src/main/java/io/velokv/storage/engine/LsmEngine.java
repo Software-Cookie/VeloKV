@@ -329,16 +329,19 @@ public final class LsmEngine implements AutoCloseable {
 
   // Engine operations exposed to background jobs only.
   private final class Callbacks implements BackgroundJobs.Engine {
+    // Pins and returns the current state for a background job.
     @Override
     public EngineState acquire() {
       return LsmEngine.this.acquire();
     }
 
+    // Unpins a state pinned by acquire().
     @Override
     public void release(EngineState s) {
       LsmEngine.this.release(s);
     }
 
+    // Prepends the flushed table to a new Version and clears the immutable memtable.
     @Override
     public void installFlush(SSTableReader reader) {
       writeLock.lock();
@@ -361,6 +364,7 @@ public final class LsmEngine implements AutoCloseable {
       }
     }
 
+    // Swaps the compacted run for its output and marks the inputs obsolete.
     @Override
     public void installCompaction(List<SSTableReader> run, SSTableReader output) {
       writeLock.lock();
@@ -384,6 +388,7 @@ public final class LsmEngine implements AutoCloseable {
       }
     }
 
+    // Stores the error so writers fail fast, and wakes waiting writers.
     @Override
     public void onBackgroundError(Throwable error) {
       writeLock.lock();

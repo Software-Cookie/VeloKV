@@ -123,11 +123,13 @@ public final class SkipList<V> {
     return new Iterator<>() {
       private Node<V> current = first;
 
+      // Returns true while the current node is inside the range.
       @Override
       public boolean hasNext() {
         return current != null && (end.length == 0 || Bytes.compare(current.key, end) < 0);
       }
 
+      // Returns the current node's entry and steps along level 0.
       @Override
       public Map.Entry<byte[], V> next() {
         if (!hasNext()) {

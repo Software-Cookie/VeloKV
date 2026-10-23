@@ -69,23 +69,27 @@ public final class MergingIterator implements KvIterator {
     }
   }
 
+  // Returns true while the merge has a current entry.
   @Override
   public boolean isValid() {
     return valid;
   }
 
+  // Returns the key of the current (newest) entry.
   @Override
   public byte[] key() {
     checkValid();
     return key;
   }
 
+  // Returns the newest entry for the current key.
   @Override
   public Entry entry() {
     checkValid();
     return entry;
   }
 
+  // Moves to the next distinct key.
   @Override
   public void next() {
     checkValid();

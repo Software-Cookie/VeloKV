@@ -21,21 +21,25 @@ public final class TombstoneFilteringIterator implements KvIterator {
     }
   }
 
+  // Returns true while a live entry is current.
   @Override
   public boolean isValid() {
     return inner.isValid();
   }
 
+  // Returns the current live key.
   @Override
   public byte[] key() {
     return inner.key();
   }
 
+  // Returns the current live value.
   @Override
   public Entry entry() {
     return inner.entry();
   }
 
+  // Moves to the next live entry.
   @Override
   public void next() {
     inner.next();

@@ -1,0 +1,42 @@
+syntax = "proto3";
+
+package velokv.v1;
+
+option java_package = "io.velokv.proto";
+option java_multiple_files = true;
+option java_outer_classname = "CommandProto";
+
+// A replicated state-machine command, stored inside Raft log entries. client_id + sequence give
+// exactly-once semantics: the state machine remembers the last sequence applied per client.
+message KvCommand {
+  string client_id = 1;
+  uint64 sequence = 2;
+  oneof op {
+    PutOp put = 3;
+    DeleteOp delete = 4;
+    CasOp cas = 5;
+  }
+}
+
+message PutOp {
+  bytes key = 1;
+  bytes value = 2;
+}
+
+message DeleteOp {
+  bytes key = 1;
+}
+
+message CasOp {
+  bytes key = 1;
+  bool expect_absent = 2;
+  bytes expected = 3;
+  bool delete = 4;
+  bytes new_value = 5;
+}
+
+// The result of applying a KvCommand, cached per client for duplicate detection.
+message KvResult {
+  bool ok = 1;
+  bool cas_succeeded = 2;
+}
