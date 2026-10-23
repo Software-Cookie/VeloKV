@@ -61,3 +61,15 @@ A dated diary of what was built in each phase, what was learned, and the bugs hi
 - picocli prints ANSI colours when it thinks the terminal supports them; tests should not depend on exact formatting.
 
 **Bug hit:** large shell heredocs failed to parse in the tool environment, so files were written directly instead. A unit-test assertion matched on "Usage: velokv" and failed because the help text contains colour escape codes.
+
+## 2026-10-24 — Phase 5: Raft leader election
+
+**Built:** durable hard state (term + vote, atomic temp-file rename), a file-backed Raft log (append / truncate / base records with CRC, torn-tail recovery), `RaftNode` on a single event-loop thread, randomized 150-300 ms election timers, RequestVote with the log up-to-date check, pre-vote, step-down on higher terms, check-quorum, 50 ms heartbeats, and a deterministic simulator (virtual clock, lossy reordering network, crash/restart harness).
+
+**Learned:**
+- The vote must be on disk before the reply leaves the node; otherwise a crash and restart lets the node vote twice in one term and two leaders can win.
+- Election restriction: compare last log term first, then last log index. A longer log with an older last term is *less* up to date.
+- Pre-vote stops a partitioned node from inflating its term and forcing a healthy leader to step down when it rejoins. Peers refuse a pre-vote while they still hear from a leader.
+- Randomized timeouts make split votes rare; a split vote just costs one more timeout.
+
+**Bug hit:** the pre-vote test isolated a follower immediately after the election finished, before that follower had received the first heartbeat, so its term was still 0 instead of 1. The fix was to let the cluster settle before partitioning.

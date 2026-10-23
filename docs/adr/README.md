@@ -9,3 +9,5 @@ Each ADR has four parts: context, options, decision and consequences.
 | [ADR-002](ADR-002-sstable-format.md) | SSTable file format |
 | [ADR-007](ADR-007-size-tiered-compaction.md) | Size-tiered compaction over contiguous runs |
 | [ADR-009](ADR-009-virtual-threads.md) | Virtual threads for gRPC handlers and clients |
+| [ADR-003](ADR-003-raft-threading.md) | One event-loop thread per Raft group |
+| [ADR-010](ADR-010-deterministic-simulation.md) | Deterministic simulation for fault testing |
