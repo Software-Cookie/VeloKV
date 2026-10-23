@@ -17,9 +17,11 @@ class FlushTest {
 
   // Options with a tiny memtable so a few thousand writes trigger several flushes.
   private EngineOptions smallMemTable() {
-    return EngineOptions.defaults(dir)
-        .withMemTableBytes(64 * 1024)
-        .withFsyncPolicy(new FsyncPolicy.Never());
+    return EngineOptions.builder(dir)
+        .memTableBytes(64 * 1024)
+        .fsyncPolicy(new FsyncPolicy.Never())
+        .backgroundCompaction(false)
+        .build();
   }
 
   // Counts files with the given suffix in a directory.
@@ -74,7 +76,7 @@ class FlushTest {
 
   @Test
   void walDisabledEngineStillFlushesAndRecoversFromTables() {
-    EngineOptions noWal = smallMemTable().withWal(false);
+    EngineOptions noWal = smallMemTable().toBuilder().walEnabled(false).build();
     try (LsmEngine engine = LsmEngine.open(noWal)) {
       engine.put(Bytes.utf8("a"), Bytes.utf8("1"));
       engine.flush();

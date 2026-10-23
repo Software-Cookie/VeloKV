@@ -1,6 +1,7 @@
 package io.velokv.storage.sstable;
 
 import io.velokv.storage.bloom.BloomFilter;
+import io.velokv.storage.cache.LruBlockCache;
 import io.velokv.storage.common.Bytes;
 import io.velokv.storage.common.CorruptionException;
 import io.velokv.storage.common.Entry;
@@ -10,10 +11,14 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.Iterator;
 import java.util.NoSuchElementException;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 // Reads one immutable SSTable. The footer, sparse index, Bloom filter and metadata stay in memory;
 // data blocks are read on demand with positional reads, which are thread-safe, so one reader is
@@ -21,25 +26,46 @@ import java.util.NoSuchElementException;
 //
 // Point lookup cost: one Bloom check (no I/O), one binary search in the index (no I/O), at most
 // one block read (or a cache hit), one binary search inside the block.
+//
+// Lifetime: tables are reference counted. Every engine Version that lists the table holds one
+// reference. Compaction marks replaced tables obsolete; the file is closed and deleted only when
+// the last reference is released, so in-flight reads and scans never see a vanished file.
 public final class SSTableReader implements AutoCloseable {
+
+  private static final Logger LOG = LoggerFactory.getLogger(SSTableReader.class);
 
   private final Path path;
   private final FileChannel channel;
   private final SparseIndex index;
   private final BloomFilter bloom;
   private final SSTableMetadata metadata;
+  private final LruBlockCache cache;
+  private final AtomicInteger refs = new AtomicInteger();
+  private volatile boolean obsolete;
 
   private SSTableReader(
-      Path path, FileChannel channel, SparseIndex index, BloomFilter bloom, SSTableMetadata meta) {
+      Path path,
+      FileChannel channel,
+      SparseIndex index,
+      BloomFilter bloom,
+      SSTableMetadata meta,
+      LruBlockCache cache) {
     this.path = path;
     this.channel = channel;
     this.index = index;
     this.bloom = bloom;
     this.metadata = meta;
+    this.cache = cache;
+  }
+
+  // Opens a table without a block cache.
+  public static SSTableReader open(Path path) {
+    return open(path, null);
   }
 
   // Opens the file, reads and validates the footer, then loads the index, filter and metadata.
-  public static SSTableReader open(Path path) {
+  // Data blocks are cached in the given cache when it is not null.
+  public static SSTableReader open(Path path, LruBlockCache cache) {
     FileChannel ch = null;
     try {
       ch = FileChannel.open(path, StandardOpenOption.READ);
@@ -52,7 +78,7 @@ public final class SSTableReader implements AutoCloseable {
       BloomFilter bloom = BloomFilter.deserialize(Blocks.open(read(ch, footer.bloom()), "bloom"));
       byte[] metaBytes = Blocks.open(read(ch, footer.meta()), "meta");
       SSTableMetadata meta = SSTableMetadata.decode(ByteBuffer.wrap(metaBytes)).withFileSize(size);
-      return new SSTableReader(path, ch, index, bloom, meta);
+      return new SSTableReader(path, ch, index, bloom, meta, cache);
     } catch (IOException e) {
       closeQuietly(ch);
       throw new UncheckedIOException("cannot open SSTable " + path, e);
@@ -138,13 +164,63 @@ public final class SSTableReader implements AutoCloseable {
     };
   }
 
-  // Reads and parses the data block with the given index position.
+  // Returns the data block at the index position, from the cache when possible.
   BlockReader readBlock(int blockIndex) {
+    BlockHandle handle = index.handle(blockIndex);
+    LruBlockCache.Key key =
+        cache == null ? null : new LruBlockCache.Key(metadata.fileId(), handle.offset());
+    if (key != null) {
+      BlockReader cached = cache.get(key);
+      if (cached != null) {
+        return cached;
+      }
+    }
     try {
-      return BlockReader.parse(read(channel, index.handle(blockIndex)));
+      BlockReader block = BlockReader.parse(read(channel, handle));
+      if (key != null) {
+        cache.put(key, block);
+      }
+      return block;
     } catch (IOException e) {
       throw new UncheckedIOException("read failed on " + path, e);
     }
+  }
+
+  // Adds a reference; called when a Version that lists this table is created.
+  public void ref() {
+    refs.incrementAndGet();
+  }
+
+  // Drops a reference; the last one closes the file and deletes it if it is obsolete.
+  public void unref() {
+    int left = refs.decrementAndGet();
+    if (left > 0) {
+      return;
+    }
+    if (left < 0) {
+      throw new IllegalStateException("SSTable reference count below zero: " + path);
+    }
+    close();
+    if (cache != null) {
+      cache.invalidateFile(metadata.fileId());
+    }
+    if (obsolete) {
+      try {
+        Files.deleteIfExists(path);
+      } catch (IOException e) {
+        LOG.warn("cannot delete obsolete SSTable {}", path, e);
+      }
+    }
+  }
+
+  // Marks the table as replaced by compaction so its file is deleted when no longer used.
+  public void markObsolete() {
+    obsolete = true;
+  }
+
+  // Returns the current reference count, for tests.
+  int refCount() {
+    return refs.get();
   }
 
   // Reads the bytes a handle points at.
@@ -194,7 +270,7 @@ public final class SSTableReader implements AutoCloseable {
     }
   }
 
-  // Closes the file channel.
+  // Closes the file channel. Engines release tables through unref() instead.
   @Override
   public void close() {
     try {

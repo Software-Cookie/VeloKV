@@ -1,43 +1,37 @@
 package io.velokv.storage.engine;
 
+import io.velokv.storage.cache.LruBlockCache;
+import io.velokv.storage.common.Bytes;
+import io.velokv.storage.common.Entry;
+import io.velokv.storage.iterator.KvIterator;
+import io.velokv.storage.iterator.MergingIterator;
+import io.velokv.storage.iterator.TombstoneFilteringIterator;
+import io.velokv.storage.manifest.Manifest;
 import io.velokv.storage.memtable.MemTable;
-import io.velokv.storage.sstable.SSTableMetadata;
 import io.velokv.storage.sstable.SSTableReader;
 import io.velokv.storage.wal.RecordType;
 import io.velokv.storage.wal.WalRecord;
 import io.velokv.storage.wal.WriteAheadLog;
-import java.io.IOException;
-import java.io.UncheckedIOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
-import java.util.stream.Stream;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
-// Public entry point of the storage module: a single-node LSM key-value store.
+// Public entry point of the storage module: a single-node LSM-tree key-value store.
 //
 // Write path: validate -> append to WAL -> insert into the active memtable. When the memtable is
-// full it is frozen (becomes the immutable memtable), the WAL rotates, and a background thread
-// flushes it to an SSTable.
-// Read path: active memtable -> immutable memtable -> SSTables newest to oldest. The first layer
-// that knows the key (value or tombstone) answers.
+// full it is frozen, the WAL rotates, and a background thread flushes it to an SSTable; size-
+// tiered compaction then merges similar-sized tables.
+// Read path: active memtable -> immutable memtable -> SSTables newest to oldest, skipping tables
+// whose key range or Bloom filter excludes the key. The first layer that knows the key answers.
 //
-// Concurrency: one ReentrantLock orders all writes (sequence numbers must follow WAL order, and the
-// skip list allows a single writer). Readers take no lock: they read one volatile EngineState
-// snapshot, which writers replace atomically (copy-on-write).
+// Concurrency: one ReentrantLock orders all writes (sequence numbers follow WAL order and the
+// skip list allows a single writer). Readers take no lock: they grab the volatile EngineState and
+// pin its Version with a lock-free reference count, so compaction can never delete a file under
+// them. Background jobs install new state under the write lock (copy-on-write).
 public final class LsmEngine implements AutoCloseable {
-
-  private static final Logger LOG = LoggerFactory.getLogger(LsmEngine.class);
 
   // Largest allowed key in bytes.
   public static final int MAX_KEY_BYTES = 1024;
@@ -45,125 +39,104 @@ public final class LsmEngine implements AutoCloseable {
   // Largest allowed value in bytes.
   public static final int MAX_VALUE_BYTES = 1024 * 1024;
 
-  // Immutable view of the layers that readers search.
-  record EngineState(MemTable active, MemTable immutable, List<SSTableReader> tables) {}
-
   private final EngineOptions options;
   private final WriteAheadLog wal;
-  private final MemTableFlusher flusher;
+  private final Manifest manifest;
+  private final LruBlockCache cache;
+  private final BackgroundJobs jobs;
   private final ReentrantLock writeLock = new ReentrantLock();
   private final Condition flushDone = writeLock.newCondition();
-  private final ExecutorService flushExecutor =
-      Executors.newSingleThreadExecutor(
-          r -> Thread.ofPlatform().daemon().name("lsm-flush").unstarted(r));
-  private final AtomicLong nextFileId;
+  private final AtomicLong userBytes = new AtomicLong();
   private volatile EngineState state;
   private volatile Throwable backgroundError;
-  private long nextSequence;
   private volatile boolean closed;
+  private long nextSequence;
 
-  private LsmEngine(
-      EngineOptions options, WriteAheadLog wal, EngineState state, long nextSeq, long nextFile) {
+  private LsmEngine(EngineOptions options, Recovery.Result recovered) {
     this.options = options;
-    this.wal = wal;
-    this.flusher = new MemTableFlusher(options);
-    this.state = state;
-    this.nextSequence = nextSeq;
-    this.nextFileId = new AtomicLong(nextFile);
+    this.wal = recovered.wal();
+    this.manifest = recovered.manifest();
+    this.cache = recovered.cache();
+    this.state = new EngineState(recovered.memTable(), null, new Version(recovered.tables()));
+    this.nextSequence = recovered.nextSequence();
+    this.jobs = new BackgroundJobs(options, manifest, wal, cache, new Callbacks());
   }
 
-  // Opens the data directory, loads SSTables, replays the WAL into a fresh memtable, and returns
-  // a ready engine.
+  // Opens the data directory: recovers the manifest, opens live SSTables, deletes orphans,
+  // replays the WAL into a fresh memtable, and returns a ready engine.
   public static LsmEngine open(EngineOptions options) {
-    List<SSTableReader> tables = openTables(options.sstDir());
-    long tableMaxSeq = tables.stream().mapToLong(t -> t.metadata().maxSequence()).max().orElse(0);
-    long maxFileId = tables.stream().mapToLong(t -> t.metadata().fileId()).max().orElse(0);
-    MemTable memTable = new MemTable();
-    WriteAheadLog wal = null;
-    long maxSeq = tableMaxSeq;
-    if (options.walEnabled()) {
-      wal = WriteAheadLog.open(options.walOptions(), tableMaxSeq + 1);
-      long replayed =
-          wal.replay(
-              r -> {
-                if (r.sequence() > tableMaxSeq) {
-                  applyToMemTable(memTable, r);
-                }
-              });
-      maxSeq = Math.max(maxSeq, replayed);
-    }
-    EngineState state = new EngineState(memTable, null, List.copyOf(tables));
-    return new LsmEngine(options, wal, state, maxSeq + 1, maxFileId + 1);
-  }
-
-  // Opens every finished SSTable in the directory (newest first) and deletes leftover temp files.
-  private static List<SSTableReader> openTables(Path dir) {
-    List<SSTableReader> tables = new ArrayList<>();
-    try {
-      Files.createDirectories(dir);
-      try (Stream<Path> files = Files.list(dir)) {
-        for (Path p : files.toList()) {
-          String name = p.getFileName().toString();
-          if (name.endsWith(".tmp")) {
-            Files.delete(p);
-          } else if (name.endsWith(".sst")) {
-            tables.add(SSTableReader.open(p));
-          }
-        }
-      }
-    } catch (IOException e) {
-      throw new UncheckedIOException("cannot open SSTables in " + dir, e);
-    }
-    tables.sort(
-        Comparator.comparingLong((SSTableReader t) -> t.metadata().maxSequence()).reversed());
-    return tables;
-  }
-
-  // Re-applies one WAL record to the memtable.
-  private static void applyToMemTable(MemTable memTable, WalRecord r) {
-    switch (r.type()) {
-      case PUT -> memTable.put(r.sequence(), r.key(), r.value());
-      case DELETE -> memTable.delete(r.sequence(), r.key());
-    }
+    LsmEngine engine = new LsmEngine(options, Recovery.run(options));
+    engine.jobs.maybeScheduleCompaction();
+    return engine;
   }
 
   // Validates key and value size, appends a PUT to the WAL, then inserts into the memtable.
   public void put(byte[] key, byte[] value) {
     validateSizes(key, value);
-    write(RecordType.PUT, key, value);
-  }
-
-  // Appends a DELETE to the WAL, then writes a tombstone into the memtable.
-  public void delete(byte[] key) {
-    validateSizes(key, new byte[0]);
-    write(RecordType.DELETE, key, new byte[0]);
-  }
-
-  // Logs and applies one mutation under the write lock, making room in the memtable first.
-  private void write(RecordType type, byte[] key, byte[] value) {
     writeLock.lock();
     try {
-      ensureWritable();
-      makeRoomForWrite();
-      long seq = nextSequence++;
-      WalRecord record = new WalRecord(seq, type, key, value);
-      if (wal != null) {
-        wal.append(record);
-      }
-      applyToMemTable(state.active(), record);
+      write(RecordType.PUT, key, value);
     } finally {
       writeLock.unlock();
     }
   }
 
-  // Freezes the active memtable when it is full. If the previous flush is still running, the
-  // writer waits for it, which applies back-pressure instead of letting memory grow unbounded.
-  private void makeRoomForWrite() {
-    if (state.active().approximateBytes() < options.memTableBytes()) {
-      return;
+  // Appends a DELETE to the WAL, then writes a tombstone into the memtable.
+  public void delete(byte[] key) {
+    validateSizes(key, Bytes.EMPTY);
+    writeLock.lock();
+    try {
+      write(RecordType.DELETE, key, Bytes.EMPTY);
+    } finally {
+      writeLock.unlock();
     }
-    waitForFlushIfBehind();
-    switchMemTable();
+  }
+
+  // Atomically replaces the value only if the current value equals expected. A null expected
+  // means "the key must not exist"; a null newValue deletes the key. Returns whether it applied.
+  public boolean compareAndSet(byte[] key, byte[] expected, byte[] newValue) {
+    validateSizes(key, newValue == null ? Bytes.EMPTY : newValue);
+    writeLock.lock();
+    try {
+      Optional<byte[]> current = get(key);
+      boolean matches =
+          expected == null
+              ? current.isEmpty()
+              : current.map(v -> Bytes.equals(v, expected)).orElse(false);
+      if (!matches) {
+        return false;
+      }
+      if (newValue == null) {
+        write(RecordType.DELETE, key, Bytes.EMPTY);
+      } else {
+        write(RecordType.PUT, key, newValue);
+      }
+      return true;
+    } finally {
+      writeLock.unlock();
+    }
+  }
+
+  // Logs and applies one mutation; the caller holds the write lock.
+  private void write(RecordType type, byte[] key, byte[] value) {
+    ensureWritable();
+    makeRoomForWrite();
+    long seq = nextSequence++;
+    WalRecord record = new WalRecord(seq, type, key, value);
+    if (wal != null) {
+      wal.append(record);
+    }
+    Recovery.apply(state.active(), record);
+    userBytes.addAndGet(key.length + value.length);
+  }
+
+  // Freezes the active memtable when it is full. If the previous flush is still running the
+  // writer waits for it: back-pressure instead of unbounded memory growth.
+  private void makeRoomForWrite() {
+    if (state.active().approximateBytes() >= options.memTableBytes()) {
+      waitForFlushIfBehind();
+      switchMemTable();
+    }
   }
 
   // Blocks the writer while a previous immutable memtable is still being flushed.
@@ -182,79 +155,97 @@ public final class LsmEngine implements AutoCloseable {
     if (wal != null) {
       wal.rotate(nextSequence);
     }
-    state = new EngineState(new MemTable(), old, s.tables());
-    flushExecutor.execute(() -> flushImmutable(old));
+    state = new EngineState(new MemTable(), old, s.version());
+    jobs.scheduleFlush(old);
   }
 
-  // Background task: writes the immutable memtable to an SSTable and installs it.
-  private void flushImmutable(MemTable mem) {
-    try {
-      SSTableReader reader = null;
-      if (!mem.isEmpty()) {
-        SSTableMetadata meta = flusher.flush(mem, nextFileId.getAndIncrement());
-        reader = SSTableReader.open(options.sstDir().resolve(meta.fileName()));
-      }
-      writeLock.lock();
-      try {
-        EngineState s = state;
-        List<SSTableReader> tables = new ArrayList<>(s.tables().size() + 1);
-        if (reader != null) {
-          tables.add(reader);
-        }
-        tables.addAll(s.tables());
-        state = new EngineState(s.active(), null, List.copyOf(tables));
-        flushDone.signalAll();
-      } finally {
-        writeLock.unlock();
-      }
-      if (wal != null) {
-        wal.deleteSegmentsBefore(mem.maxSequence() + 1);
-      }
-    } catch (RuntimeException e) {
-      LOG.error("memtable flush failed", e);
-      writeLock.lock();
-      try {
-        backgroundError = e;
-        flushDone.signalAll();
-      } finally {
-        writeLock.unlock();
-      }
-    }
-  }
-
-  // Forces the active memtable into an SSTable and waits until it is on disk.
+  // Forces the active memtable into an SSTable and waits until it is installed.
   public void flush() {
     writeLock.lock();
     try {
       ensureWritable();
       waitForFlushIfBehind();
-      if (state.active().isEmpty()) {
-        return;
+      if (!state.active().isEmpty()) {
+        switchMemTable();
+        waitForFlushIfBehind();
       }
-      switchMemTable();
-      waitForFlushIfBehind();
     } finally {
       writeLock.unlock();
     }
   }
 
-  // Returns the value for the key, or empty if the key is missing or deleted. Searches the active
-  // memtable, the immutable memtable, then SSTables newest to oldest.
+  // Runs compaction until no run qualifies and waits for it, for tests and benchmarks.
+  public void compactNow() {
+    ensureWritable();
+    jobs.compactNow();
+  }
+
+  // Returns the value for the key, or empty if the key is missing or deleted.
   public Optional<byte[]> get(byte[] key) {
-    ensureOpen();
-    EngineState s = state;
-    LookupResult r = s.active().get(key);
-    if (r instanceof LookupResult.Absent && s.immutable() != null) {
-      r = s.immutable().get(key);
+    EngineState s = acquire();
+    try {
+      LookupResult r = s.active().get(key);
+      if (r instanceof LookupResult.Absent && s.immutable() != null) {
+        r = s.immutable().get(key);
+      }
+      List<SSTableReader> tables = s.version().tables();
+      for (int i = 0; r instanceof LookupResult.Absent && i < tables.size(); i++) {
+        r = tables.get(i).get(key);
+      }
+      return switch (r) {
+        case LookupResult.Found f -> Optional.of(f.value());
+        case LookupResult.Deleted d -> Optional.empty();
+        case LookupResult.Absent a -> Optional.empty();
+      };
+    } finally {
+      release(s);
     }
-    for (int i = 0; r instanceof LookupResult.Absent && i < s.tables().size(); i++) {
-      r = s.tables().get(i).get(key);
+  }
+
+  // Merges iterators over memtables and all SSTables, hides tombstones, and returns at most
+  // limit live entries with start <= key < end (an empty end means no upper bound). The result
+  // reflects all writes completed before the call; it is not an isolated snapshot.
+  public List<KeyValue> scan(byte[] start, byte[] end, int limit) {
+    if (limit <= 0) {
+      return List.of();
     }
-    return switch (r) {
-      case LookupResult.Found f -> Optional.of(f.value());
-      case LookupResult.Deleted d -> Optional.empty();
-      case LookupResult.Absent a -> Optional.empty();
-    };
+    EngineState s = acquire();
+    try {
+      List<KvIterator> sources = new ArrayList<>();
+      sources.add(KvIterator.of(s.active().iterator(start, end)));
+      if (s.immutable() != null) {
+        sources.add(KvIterator.of(s.immutable().iterator(start, end)));
+      }
+      for (SSTableReader t : s.version().tables()) {
+        sources.add(KvIterator.of(t.iterator(start, end)));
+      }
+      KvIterator it = new TombstoneFilteringIterator(new MergingIterator(sources));
+      List<KeyValue> out = new ArrayList<>(Math.min(limit, 1024));
+      while (it.isValid() && out.size() < limit) {
+        out.add(new KeyValue(it.key(), ((Entry.Value) it.entry()).bytes()));
+        it.next();
+      }
+      return out;
+    } finally {
+      release(s);
+    }
+  }
+
+  // Returns the current state with its Version pinned; spins only across a concurrent install.
+  private EngineState acquire() {
+    while (true) {
+      ensureOpen();
+      EngineState s = state;
+      if (s.version().tryRef()) {
+        return s;
+      }
+      Thread.onSpinWait();
+    }
+  }
+
+  // Unpins the Version of a state returned by acquire().
+  private void release(EngineState s) {
+    s.version().release();
   }
 
   // Checks that the key is 1 byte to 1 KB and the value is at most 1 MB and throws otherwise.
@@ -267,9 +258,33 @@ public final class LsmEngine implements AutoCloseable {
     }
   }
 
+  // Returns counters such as number of tables, bytes on disk and cache hit rate.
+  public EngineStats stats() {
+    EngineState s = acquire();
+    try {
+      long sstBytes = s.version().tables().stream().mapToLong(t -> t.metadata().fileSize()).sum();
+      long memBytes =
+          s.active().approximateBytes()
+              + (s.immutable() == null ? 0 : s.immutable().approximateBytes());
+      return new EngineStats(
+          s.version().tables().size(),
+          sstBytes,
+          memBytes,
+          userBytes.get(),
+          jobs.flushCount.get(),
+          jobs.flushBytes.get(),
+          jobs.compactionCount.get(),
+          jobs.compactionBytesRead.get(),
+          jobs.compactionBytesWritten.get(),
+          cache == null ? 0 : cache.hitRate());
+    } finally {
+      release(s);
+    }
+  }
+
   // Returns the number of live SSTables.
   public int tableCount() {
-    return state.tables().size();
+    return state.version().tables().size();
   }
 
   // Returns the options this engine was opened with.
@@ -277,11 +292,11 @@ public final class LsmEngine implements AutoCloseable {
     return options;
   }
 
-  // Throws if the engine is closed or a background flush failed.
+  // Throws if the engine is closed or a background job failed.
   private void ensureWritable() {
     ensureOpen();
     if (backgroundError != null) {
-      throw new IllegalStateException("background flush failed", backgroundError);
+      throw new IllegalStateException("background job failed", backgroundError);
     }
   }
 
@@ -292,7 +307,7 @@ public final class LsmEngine implements AutoCloseable {
     }
   }
 
-  // Waits for a running flush, syncs the WAL and releases all files.
+  // Waits for running background jobs, then closes the WAL, manifest and every SSTable.
   @Override
   public void close() {
     writeLock.lock();
@@ -304,19 +319,80 @@ public final class LsmEngine implements AutoCloseable {
     } finally {
       writeLock.unlock();
     }
-    flushExecutor.shutdown();
-    try {
-      if (!flushExecutor.awaitTermination(1, TimeUnit.MINUTES)) {
-        LOG.warn("flush did not finish within a minute");
-      }
-    } catch (InterruptedException e) {
-      Thread.currentThread().interrupt();
-    }
+    jobs.shutdown();
     if (wal != null) {
       wal.close();
     }
-    for (SSTableReader t : state.tables()) {
-      t.close();
+    manifest.close();
+    state.version().release();
+  }
+
+  // Engine operations exposed to background jobs only.
+  private final class Callbacks implements BackgroundJobs.Engine {
+    @Override
+    public EngineState acquire() {
+      return LsmEngine.this.acquire();
+    }
+
+    @Override
+    public void release(EngineState s) {
+      LsmEngine.this.release(s);
+    }
+
+    @Override
+    public void installFlush(SSTableReader reader) {
+      writeLock.lock();
+      try {
+        EngineState s = state;
+        Version next = s.version();
+        if (reader != null) {
+          List<SSTableReader> tables = new ArrayList<>(next.tables().size() + 1);
+          tables.add(reader);
+          tables.addAll(next.tables());
+          next = new Version(tables);
+        }
+        state = new EngineState(s.active(), null, next);
+        if (next != s.version()) {
+          s.version().release();
+        }
+        flushDone.signalAll();
+      } finally {
+        writeLock.unlock();
+      }
+    }
+
+    @Override
+    public void installCompaction(List<SSTableReader> run, SSTableReader output) {
+      writeLock.lock();
+      try {
+        EngineState s = state;
+        List<SSTableReader> current = s.version().tables();
+        int start = current.indexOf(run.get(0));
+        if (start < 0 || !current.subList(start, start + run.size()).equals(run)) {
+          throw new IllegalStateException("compacted run is no longer contiguous");
+        }
+        List<SSTableReader> next = new ArrayList<>(current.subList(0, start));
+        if (output != null) {
+          next.add(output);
+        }
+        next.addAll(current.subList(start + run.size(), current.size()));
+        run.forEach(SSTableReader::markObsolete);
+        state = new EngineState(s.active(), s.immutable(), new Version(next));
+        s.version().release();
+      } finally {
+        writeLock.unlock();
+      }
+    }
+
+    @Override
+    public void onBackgroundError(Throwable error) {
+      writeLock.lock();
+      try {
+        backgroundError = error;
+        flushDone.signalAll();
+      } finally {
+        writeLock.unlock();
+      }
     }
   }
 }

@@ -36,3 +36,16 @@ A dated diary of what was built in each phase, what was learned, and the bugs hi
 - After a flush, WAL segments holding only flushed sequence numbers can be deleted; rotating the WAL at memtable-switch time makes those segment boundaries line up exactly.
 
 **Bug hit:** none in tests, but Spotless reformatted the with-methods of `EngineOptions` into very long blocks, a sign the record needs a builder once more options arrive (done in Phase 3).
+
+## 2026-10-24 — Phase 3: compaction, block cache, manifest
+
+**Built:** k-way `MergingIterator` (min-heap), `TombstoneFilteringIterator`, size-tiered compaction over contiguous runs with the tombstone-purge rule, a 16-segment LRU block cache (HashMap + hand-written doubly linked list), the manifest (append-only edit log + CURRENT pointer, rewritten on open), reference-counted Versions so compaction never deletes a file under a reader, SCAN, CAS, and engine stats.
+
+**Learned:**
+- Classic STCS merges tables regardless of age; that is only safe with a sequence number per entry. Restricting merges to age-adjacent runs keeps whole-table age ordering correct.
+- A tombstone can be dropped only if the merge includes the oldest table; otherwise an older copy outside the merge would reappear.
+- The manifest makes multi-file changes atomic: log the edit (fsync), then make it visible. On restart, any SSTable the manifest does not list is an orphan and is deleted.
+- A lock-free "increment unless zero" CAS loop (`tryRef`) prevents reviving a Version whose last reference was just dropped.
+- Measured: write amplification 1.85 (2.85 with the WAL), space amplification 2.42 for an overwrite-heavy workload.
+
+**Bug hit:** `flush()` returned after the new table was installed but before old WAL segments were trimmed, so a test that counted WAL files right after `flush()` was flaky. Trimming the WAL before installing the table fixes the ordering and is equally safe.

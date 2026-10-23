@@ -15,7 +15,7 @@ class LsmEngineCrashReplayTest {
 
   // Options with fsync on every write so a crash cannot lose acknowledged writes.
   private EngineOptions options() {
-    return EngineOptions.defaults(dir).withFsyncPolicy(new FsyncPolicy.Always());
+    return EngineOptions.builder(dir).fsyncPolicy(new FsyncPolicy.Always()).build();
   }
 
   @Test
