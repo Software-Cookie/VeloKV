@@ -1,0 +1,47 @@
+[versions]
+grpc = "1.68.1"
+protobuf = "3.25.5"
+picocli = "4.7.6"
+springBoot = "3.3.5"
+junit = "5.11.3"
+assertj = "3.26.3"
+jqwik = "1.9.1"
+testcontainers = "1.20.3"
+jmh = "1.37"
+micrometer = "1.13.6"
+slf4j = "2.0.16"
+logback = "1.5.12"
+logstash = "8.0"
+hdrhistogram = "2.2.2"
+tomcatAnnotations = "6.0.53"
+checkstyle = "10.18.2"
+googleJavaFormat = "1.23.0"
+
+[libraries]
+grpc-netty = { module = "io.grpc:grpc-netty-shaded", version.ref = "grpc" }
+grpc-protobuf = { module = "io.grpc:grpc-protobuf", version.ref = "grpc" }
+grpc-stub = { module = "io.grpc:grpc-stub", version.ref = "grpc" }
+grpc-inprocess = { module = "io.grpc:grpc-inprocess", version.ref = "grpc" }
+grpc-testing = { module = "io.grpc:grpc-testing", version.ref = "grpc" }
+protobuf-java = { module = "com.google.protobuf:protobuf-java", version.ref = "protobuf" }
+tomcat-annotations = { module = "org.apache.tomcat:annotations-api", version.ref = "tomcatAnnotations" }
+picocli = { module = "info.picocli:picocli", version.ref = "picocli" }
+junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }
+junit-jupiter = { module = "org.junit.jupiter:junit-jupiter" }
+junit-launcher = { module = "org.junit.platform:junit-platform-launcher" }
+assertj = { module = "org.assertj:assertj-core", version.ref = "assertj" }
+jqwik = { module = "net.jqwik:jqwik", version.ref = "jqwik" }
+testcontainers = { module = "org.testcontainers:testcontainers", version.ref = "testcontainers" }
+testcontainers-junit = { module = "org.testcontainers:junit-jupiter", version.ref = "testcontainers" }
+micrometer-core = { module = "io.micrometer:micrometer-core", version.ref = "micrometer" }
+micrometer-prometheus = { module = "io.micrometer:micrometer-registry-prometheus", version.ref = "micrometer" }
+slf4j-api = { module = "org.slf4j:slf4j-api", version.ref = "slf4j" }
+logback-classic = { module = "ch.qos.logback:logback-classic", version.ref = "logback" }
+logstash-encoder = { module = "net.logstash.logback:logstash-logback-encoder", version.ref = "logstash" }
+hdrhistogram = { module = "org.hdrhistogram:HdrHistogram", version.ref = "hdrhistogram" }
+
+[plugins]
+spotless = { id = "com.diffplug.spotless", version = "6.25.0" }
+protobuf = { id = "com.google.protobuf", version = "0.9.4" }
+jmh = { id = "me.champeau.jmh", version = "0.7.2" }
+spring-boot = { id = "org.springframework.boot", version.ref = "springBoot" }

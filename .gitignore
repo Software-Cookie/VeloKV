@@ -1,0 +1,20 @@
+# Build output
+build/
+out/
+.gradle/
+!gradle/wrapper/gradle-wrapper.jar
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.settings/
+.project
+.classpath
+bin/
+
+# Runtime data
+data/
+*.log
+docs/guide/build/
+node_modules/
