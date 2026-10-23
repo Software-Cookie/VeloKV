@@ -24,3 +24,15 @@ A dated diary of what was built in each phase, what was learned, and the bugs hi
 - `Channels.newInputStream(channel)` closes the channel when the stream closes; replay must open its own stream.
 
 **Bug hit:** the first replay implementation closed the live segment's channel after reading it, because closing the wrapping stream closes the channel. Fixed by reading with a separate `Files.newInputStream`.
+
+## 2026-10-24 — Phase 2: SSTables, Bloom filters, flushing
+
+**Built:** MurmurHash3 x64-128 (verified against reference vectors), a Bloom filter sized from n and p with double hashing, the SSTable writer and reader (4 KB blocks with CRC32C, sparse index, meta block, footer), and background flushing with an immutable memtable and back-pressure.
+
+**Learned:**
+- Bloom math: m = -n ln p / (ln 2)^2 and k = (m/n) ln 2. For p = 1% that is about 9.6 bits per key and 7 hash functions. Measured false-positive rate for n = 100,000: within 10% of `(1 - e^(-kn/m))^k`.
+- Double hashing (h1 + i*h2) gives k probes from one hash call.
+- Writing to a temp file and renaming atomically means a crash can never expose a half-written SSTable.
+- After a flush, WAL segments holding only flushed sequence numbers can be deleted; rotating the WAL at memtable-switch time makes those segment boundaries line up exactly.
+
+**Bug hit:** none in tests, but Spotless reformatted the with-methods of `EngineOptions` into very long blocks, a sign the record needs a builder once more options arrive (done in Phase 3).
