@@ -16,8 +16,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.concurrent.locks.Condition;
-import java.util.concurrent.locks.ReentrantLock;
 
 // Public entry point of the storage module: a single-node LSM-tree key-value store.
 //
@@ -27,10 +25,9 @@ import java.util.concurrent.locks.ReentrantLock;
 // Read path: active memtable -> immutable memtable -> SSTables newest to oldest, skipping tables
 // whose key range or Bloom filter excludes the key. The first layer that knows the key answers.
 //
-// Concurrency: one ReentrantLock orders all writes (sequence numbers follow WAL order and the
-// skip list allows a single writer). Readers take no lock: they grab the volatile EngineState and
-// pin its Version with a lock-free reference count, so compaction can never delete a file under
-// them. Background jobs install new state under the write lock (copy-on-write).
+// Concurrency: one ReentrantLock (in StateHolder) orders all writes: sequence numbers follow WAL
+// order and the skip list allows a single writer. Readers take no lock: they pin the current
+// Version with a lock-free reference count, so compaction can never delete a file under them.
 public final class LsmEngine implements AutoCloseable {
 
   // Largest allowed key in bytes.
@@ -43,13 +40,9 @@ public final class LsmEngine implements AutoCloseable {
   private final WriteAheadLog wal;
   private final Manifest manifest;
   private final LruBlockCache cache;
+  private final StateHolder holder;
   private final BackgroundJobs jobs;
-  private final ReentrantLock writeLock = new ReentrantLock();
-  private final Condition flushDone = writeLock.newCondition();
   private final AtomicLong userBytes = new AtomicLong();
-  private volatile EngineState state;
-  private volatile Throwable backgroundError;
-  private volatile boolean closed;
   private long nextSequence;
 
   private LsmEngine(EngineOptions options, Recovery.Result recovered) {
@@ -57,9 +50,11 @@ public final class LsmEngine implements AutoCloseable {
     this.wal = recovered.wal();
     this.manifest = recovered.manifest();
     this.cache = recovered.cache();
-    this.state = new EngineState(recovered.memTable(), null, new Version(recovered.tables()));
+    this.holder =
+        new StateHolder(
+            new EngineState(recovered.memTable(), null, new Version(recovered.tables())));
     this.nextSequence = recovered.nextSequence();
-    this.jobs = new BackgroundJobs(options, manifest, wal, cache, new Callbacks());
+    this.jobs = new BackgroundJobs(options, manifest, wal, cache, holder);
   }
 
   // Opens the data directory: recovers the manifest, opens live SSTables, deletes orphans,
@@ -73,22 +68,22 @@ public final class LsmEngine implements AutoCloseable {
   // Validates key and value size, appends a PUT to the WAL, then inserts into the memtable.
   public void put(byte[] key, byte[] value) {
     validateSizes(key, value);
-    writeLock.lock();
+    holder.writeLock.lock();
     try {
       write(RecordType.PUT, key, value);
     } finally {
-      writeLock.unlock();
+      holder.writeLock.unlock();
     }
   }
 
   // Appends a DELETE to the WAL, then writes a tombstone into the memtable.
   public void delete(byte[] key) {
     validateSizes(key, Bytes.EMPTY);
-    writeLock.lock();
+    holder.writeLock.lock();
     try {
       write(RecordType.DELETE, key, Bytes.EMPTY);
     } finally {
-      writeLock.unlock();
+      holder.writeLock.unlock();
     }
   }
 
@@ -96,7 +91,7 @@ public final class LsmEngine implements AutoCloseable {
   // means "the key must not exist"; a null newValue deletes the key. Returns whether it applied.
   public boolean compareAndSet(byte[] key, byte[] expected, byte[] newValue) {
     validateSizes(key, newValue == null ? Bytes.EMPTY : newValue);
-    writeLock.lock();
+    holder.writeLock.lock();
     try {
       Optional<byte[]> current = get(key);
       boolean matches =
@@ -113,76 +108,68 @@ public final class LsmEngine implements AutoCloseable {
       }
       return true;
     } finally {
-      writeLock.unlock();
+      holder.writeLock.unlock();
     }
   }
 
   // Logs and applies one mutation; the caller holds the write lock.
   private void write(RecordType type, byte[] key, byte[] value) {
-    ensureWritable();
+    holder.ensureWritable();
     makeRoomForWrite();
     long seq = nextSequence++;
     WalRecord record = new WalRecord(seq, type, key, value);
     if (wal != null) {
       wal.append(record);
     }
-    Recovery.apply(state.active(), record);
+    Recovery.apply(holder.current().active(), record);
     userBytes.addAndGet(key.length + value.length);
   }
 
   // Freezes the active memtable when it is full. If the previous flush is still running the
   // writer waits for it: back-pressure instead of unbounded memory growth.
   private void makeRoomForWrite() {
-    if (state.active().approximateBytes() >= options.memTableBytes()) {
-      waitForFlushIfBehind();
+    if (holder.current().active().approximateBytes() >= options.memTableBytes()) {
+      holder.waitForFlushIfBehind();
       switchMemTable();
-    }
-  }
-
-  // Blocks the writer while a previous immutable memtable is still being flushed.
-  private void waitForFlushIfBehind() {
-    while (state.immutable() != null) {
-      flushDone.awaitUninterruptibly();
-      ensureWritable();
     }
   }
 
   // Swaps in an empty memtable, rotates the WAL, and schedules the old memtable for flushing.
   private void switchMemTable() {
-    EngineState s = state;
+    EngineState s = holder.current();
     MemTable old = s.active();
     old.freeze();
     if (wal != null) {
       wal.rotate(nextSequence);
     }
-    state = new EngineState(new MemTable(), old, s.version());
+    holder.set(new EngineState(new MemTable(), old, s.version()));
     jobs.scheduleFlush(old);
   }
 
   // Forces the active memtable into an SSTable and waits until it is installed.
   public void flush() {
-    writeLock.lock();
+    holder.writeLock.lock();
     try {
-      ensureWritable();
-      waitForFlushIfBehind();
-      if (!state.active().isEmpty()) {
+      holder.ensureWritable();
+      holder.waitForFlushIfBehind();
+      if (!holder.current().active().isEmpty()) {
         switchMemTable();
-        waitForFlushIfBehind();
+        holder.waitForFlushIfBehind();
       }
     } finally {
-      writeLock.unlock();
+      holder.writeLock.unlock();
     }
   }
 
   // Runs compaction until no run qualifies and waits for it, for tests and benchmarks.
   public void compactNow() {
-    ensureWritable();
+    holder.ensureWritable();
     jobs.compactNow();
   }
 
   // Returns the value for the key, or empty if the key is missing or deleted.
   public Optional<byte[]> get(byte[] key) {
-    EngineState s = acquire();
+    EngineState s = holder.acquire();
     try {
       LookupResult r = s.active().get(key);
       if (r instanceof LookupResult.Absent && s.immutable() != null) {
@@ -198,7 +185,7 @@ public final class LsmEngine implements AutoCloseable {
         case LookupResult.Absent a -> Optional.empty();
       };
     } finally {
-      release(s);
+      holder.release(s);
     }
   }
 
@@ -209,7 +196,7 @@ public final class LsmEngine implements AutoCloseable {
     if (limit <= 0) {
       return List.of();
     }
-    EngineState s = acquire();
+    EngineState s = holder.acquire();
     try {
       List<KvIterator> sources = new ArrayList<>();
       sources.add(KvIterator.of(s.active().iterator(start, end)));
@@ -227,25 +214,8 @@ public final class LsmEngine implements AutoCloseable {
       }
       return out;
     } finally {
-      release(s);
+      holder.release(s);
     }
-  }
-
-  // Returns the current state with its Version pinned; spins only across a concurrent install.
-  private EngineState acquire() {
-    while (true) {
-      ensureOpen();
-      EngineState s = state;
-      if (s.version().tryRef()) {
-        return s;
-      }
-      Thread.onSpinWait();
-    }
-  }
-
-  // Unpins the Version of a state returned by acquire().
-  private void release(EngineState s) {
-    s.version().release();
   }
 
   // Checks that the key is 1 byte to 1 KB and the value is at most 1 MB and throws otherwise.
@@ -260,14 +230,15 @@ public final class LsmEngine implements AutoCloseable {
 
   // Returns counters such as number of tables, bytes on disk and cache hit rate.
   public EngineStats stats() {
-    EngineState s = acquire();
+    EngineState s = holder.acquire();
     try {
-      long sstBytes = s.version().tables().stream().mapToLong(t -> t.metadata().fileSize()).sum();
+      List<SSTableReader> tables = s.version().tables();
+      long sstBytes = tables.stream().mapToLong(t -> t.metadata().fileSize()).sum();
       long memBytes =
           s.active().approximateBytes()
               + (s.immutable() == null ? 0 : s.immutable().approximateBytes());
       return new EngineStats(
-          s.version().tables().size(),
+          tables.size(),
           sstBytes,
           memBytes,
           userBytes.get(),
@@ -278,13 +249,13 @@ public final class LsmEngine implements AutoCloseable {
           jobs.compactionBytesWritten.get(),
           cache == null ? 0 : cache.hitRate());
     } finally {
-      release(s);
+      holder.release(s);
     }
   }
 
   // Returns the number of live SSTables.
   public int tableCount() {
-    return state.version().tables().size();
+    return holder.current().version().tables().size();
   }
 
   // Returns the options this engine was opened with.
@@ -292,112 +263,17 @@ public final class LsmEngine implements AutoCloseable {
     return options;
   }
 
-  // Throws if the engine is closed or a background job failed.
-  private void ensureWritable() {
-    ensureOpen();
-    if (backgroundError != null) {
-      throw new IllegalStateException("background job failed", backgroundError);
-    }
-  }
-
-  // Throws if the engine was closed.
-  private void ensureOpen() {
-    if (closed) {
-      throw new IllegalStateException("engine is closed");
-    }
-  }
-
   // Waits for running background jobs, then closes the WAL, manifest and every SSTable.
   @Override
   public void close() {
-    writeLock.lock();
-    try {
-      if (closed) {
-        return;
-      }
-      closed = true;
-    } finally {
-      writeLock.unlock();
+    if (!holder.markClosed()) {
+      return;
     }
     jobs.shutdown();
     if (wal != null) {
       wal.close();
     }
     manifest.close();
-    state.version().release();
-  }
-
-  // Engine operations exposed to background jobs only.
-  private final class Callbacks implements BackgroundJobs.Engine {
-    // Pins and returns the current state for a background job.
-    @Override
-    public EngineState acquire() {
-      return LsmEngine.this.acquire();
-    }
-
-    // Unpins a state pinned by acquire().
-    @Override
-    public void release(EngineState s) {
-      LsmEngine.this.release(s);
-    }
-
-    // Prepends the flushed table to a new Version and clears the immutable memtable.
-    @Override
-    public void installFlush(SSTableReader reader) {
-      writeLock.lock();
-      try {
-        EngineState s = state;
-        Version next = s.version();
-        if (reader != null) {
-          List<SSTableReader> tables = new ArrayList<>(next.tables().size() + 1);
-          tables.add(reader);
-          tables.addAll(next.tables());
-          next = new Version(tables);
-        }
-        state = new EngineState(s.active(), null, next);
-        if (next != s.version()) {
-          s.version().release();
-        }
-        flushDone.signalAll();
-      } finally {
-        writeLock.unlock();
-      }
-    }
-
-    // Swaps the compacted run for its output and marks the inputs obsolete.
-    @Override
-    public void installCompaction(List<SSTableReader> run, SSTableReader output) {
-      writeLock.lock();
-      try {
-        EngineState s = state;
-        List<SSTableReader> current = s.version().tables();
-        int start = current.indexOf(run.get(0));
-        if (start < 0 || !current.subList(start, start + run.size()).equals(run)) {
-          throw new IllegalStateException("compacted run is no longer contiguous");
-        }
-        List<SSTableReader> next = new ArrayList<>(current.subList(0, start));
-        if (output != null) {
-          next.add(output);
-        }
-        next.addAll(current.subList(start + run.size(), current.size()));
-        run.forEach(SSTableReader::markObsolete);
-        state = new EngineState(s.active(), s.immutable(), new Version(next));
-        s.version().release();
-      } finally {
-        writeLock.unlock();
-      }
-    }
-
-    // Stores the error so writers fail fast, and wakes waiting writers.
-    @Override
-    public void onBackgroundError(Throwable error) {
-      writeLock.lock();
-      try {
-        backgroundError = error;
-        flushDone.signalAll();
-      } finally {
-        writeLock.unlock();
-      }
-    }
+    holder.current().version().release();
   }
 }
