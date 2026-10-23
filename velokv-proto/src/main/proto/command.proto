@@ -39,4 +39,6 @@ message CasOp {
 message KvResult {
   bool ok = 1;
   bool cas_succeeded = 2;
+  // Set when the command could not be applied, e.g. a retry older than the session window.
+  string error = 3;
 }

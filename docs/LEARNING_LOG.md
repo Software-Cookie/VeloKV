@@ -73,3 +73,16 @@ A dated diary of what was built in each phase, what was learned, and the bugs hi
 - Randomized timeouts make split votes rare; a split vote just costs one more timeout.
 
 **Bug hit:** the pre-vote test isolated a follower immediately after the election finished, before that follower had received the first heartbeat, so its term was still 0 instead of 1. The fix was to let the cluster settle before partitioning.
+
+## 2026-10-24 — Phase 6: log replication, dedup, ReadIndex
+
+**Built:** group-committed proposals (one fsync and one AppendEntries round for many writes), fast backup with conflict term/index, the Figure 8 commit rule, an apply pipeline on its own thread, client sessions for exactly-once writes, ReadIndex and lease reads, the KV state machine over the LSM engine, gRPC Raft transport and service, and the Raft-backed server (redirects carry the leader's address).
+
+**Learned:**
+- Figure 8: an entry from an older term can sit on a majority and still be overwritten. Only entries of the leader's current term are committed by counting; older ones commit with them. The new leader's no-op makes this happen immediately.
+- A follower must set `commitIndex = min(leaderCommit, index of the last entry in this request)`, not its own last index, because entries after that may be stale.
+- Sessions need a window of results, not just the last one, when one client has several requests in flight.
+- gRPC's exponential reconnect backoff can keep a restarted peer unreachable for seconds; `resetConnectBackoff()` after failures fixes it.
+- A divergent-log test must keep each node's stored term at least as high as its newest log term, or it builds states real Raft can never reach.
+
+**Bugs hit:** (1) the divergent-log test assumed one particular node had to win, but with no committed entries any sufficiently up-to-date node may win; (2) the restarted node in the integration test was blocked by gRPC reconnect backoff.

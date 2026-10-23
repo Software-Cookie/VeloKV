@@ -5,6 +5,7 @@ import io.velokv.raft.RaftNode;
 import io.velokv.raft.Role;
 import io.velokv.raft.log.HardStateStore;
 import io.velokv.raft.log.RaftLog;
+import io.velokv.raft.time.RaftScheduler;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -23,6 +24,7 @@ public final class SimCluster {
     final RaftLog log = RaftLog.inMemory();
     final HardStateStore hardState = HardStateStore.inMemory();
     RaftNode node;
+    KvTestStateMachine stateMachine;
     boolean up;
     int incarnation;
 
@@ -38,6 +40,16 @@ public final class SimCluster {
     // Returns the member's durable log.
     public RaftLog log() {
       return log;
+    }
+
+    // Returns the member's durable term and vote.
+    public HardStateStore hardState() {
+      return hardState;
+    }
+
+    // Returns the state machine of the current incarnation (rebuilt from the log on restart).
+    public KvTestStateMachine stateMachine() {
+      return stateMachine;
     }
   }
 
@@ -113,12 +125,16 @@ public final class SimCluster {
       return;
     }
     m.incarnation++;
+    m.stateMachine = new KvTestStateMachine();
+    RaftScheduler scheduler = clock.schedulerFor(seed * 31 + id.hashCode() * 17L + m.incarnation);
     RaftNode.Dependencies deps =
         new RaftNode.Dependencies(
             m.log,
             m.hardState,
             network.transportFor(id),
-            clock.schedulerFor(seed * 31 + id.hashCode() * 17L + m.incarnation));
+            scheduler,
+            m.stateMachine,
+            scheduler::execute);
     m.node = new RaftNode(m.config, deps);
     m.up = true;
     network.attach(id, m.node);

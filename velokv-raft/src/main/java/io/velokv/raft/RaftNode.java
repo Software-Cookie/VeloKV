@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executor;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -33,9 +34,15 @@ public final class RaftNode implements AutoCloseable {
 
   private static final Logger LOG = LoggerFactory.getLogger(RaftNode.class);
 
-  // Everything a node needs from its environment.
+  // Everything a node needs from its environment. applyExecutor runs state-machine work off the
+  // event thread (a single-threaded executor in production, the simulator's clock in tests).
   public record Dependencies(
-      RaftLog log, HardStateStore hardState, RaftTransport transport, RaftScheduler scheduler) {}
+      RaftLog log,
+      HardStateStore hardState,
+      RaftTransport transport,
+      RaftScheduler scheduler,
+      StateMachine stateMachine,
+      Executor applyExecutor) {}
 
   final RaftConfig config;
   final RaftLog log;
@@ -44,6 +51,9 @@ public final class RaftNode implements AutoCloseable {
   final RaftScheduler loop;
   final ElectionHandler election;
   final ReplicationHandler replication;
+  final Applier applier;
+  final ProposalBatcher proposals;
+  final ReadIndexHandler reads;
   final Map<String, FollowerProgress> progress = new ConcurrentHashMap<>();
 
   volatile Role role = Role.FOLLOWER;
@@ -66,6 +76,9 @@ public final class RaftNode implements AutoCloseable {
     this.loop = deps.scheduler();
     this.election = new ElectionHandler(this);
     this.replication = new ReplicationHandler(this);
+    this.applier = new Applier(this, deps.stateMachine(), deps.applyExecutor());
+    this.proposals = new ProposalBatcher(this);
+    this.reads = new ReadIndexHandler(this);
   }
 
   // Loads persistent state and starts as a follower with a fresh election timer.
@@ -77,9 +90,32 @@ public final class RaftNode implements AutoCloseable {
           votedFor = hs.votedFor();
           commitIndex = log.snapshotIndex();
           lastApplied = log.snapshotIndex();
+          applier.resetTo(lastApplied);
           becomeFollower(currentTerm, null);
           LOG.info("raft {}/{} started at term {}", config.groupId(), config.nodeId(), currentTerm);
         });
+  }
+
+  // Leader only: appends the command to the log, replicates it, and returns a future that
+  // completes with the state machine's result once the entry is committed and applied. Fails with
+  // NotLeaderException on a follower or if leadership is lost before the entry commits.
+  public CompletableFuture<byte[]> propose(byte[] command) {
+    return proposals.propose(command);
+  }
+
+  // Leader only: returns a future that completes once local state may be read linearizably
+  // (ReadIndex or lease). Fails with NotLeaderException if this node is not or stops being leader.
+  public CompletableFuture<Long> readIndex() {
+    CompletableFuture<Long> f = new CompletableFuture<>();
+    loop.execute(
+        () -> {
+          if (stopped) {
+            f.completeExceptionally(new IllegalStateException("raft node stopped"));
+          } else {
+            reads.readIndex(f);
+          }
+        });
+    return f;
   }
 
   // Handles a RequestVote RPC from a peer; the answer is produced on the event thread.
@@ -220,9 +256,22 @@ public final class RaftNode implements AutoCloseable {
             config.heartbeatMillis());
   }
 
-  // Hook for work that must be undone when leadership is lost.
+  // Fails client proposals and reads that this node can no longer complete as leader.
   void onSteppedDown() {
-    LOG.debug("raft {}/{} cleared leader state", config.groupId(), config.nodeId());
+    NotLeaderException reason = new NotLeaderException(leaderId);
+    applier.failAll(reason);
+    reads.failAll(reason);
+  }
+
+  // Called whenever commitIndex grows: queues entries for applying and releases waiting reads.
+  void onCommitAdvanced() {
+    applier.scheduleApply();
+    reads.onCommitAdvanced();
+  }
+
+  // Called on the event thread after a batch was applied.
+  void onApplied() {
+    reads.onApplied(lastApplied);
   }
 
   // Returns a point-in-time view of this member.
@@ -280,6 +329,9 @@ public final class RaftNode implements AutoCloseable {
           if (heartbeatTimer != null) {
             heartbeatTimer.cancel();
           }
+          IllegalStateException reason = new IllegalStateException("raft node stopped");
+          applier.failAll(reason);
+          reads.failAll(reason);
         });
   }
 

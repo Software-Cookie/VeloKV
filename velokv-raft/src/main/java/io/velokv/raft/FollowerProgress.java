@@ -16,12 +16,13 @@ final class FollowerProgress {
   long lastAckSentMillis;
   long ackedReadRound;
 
-  // Creates progress for a new leader: optimistic nextIndex, unknown match.
+  // Creates progress for a new leader: optimistic nextIndex, unknown match. No lease is assumed
+  // until the follower acknowledges a request from this leader.
   FollowerProgress(long nextIndex, long now) {
     this.nextIndex = nextIndex;
     this.matchIndex = 0;
     this.lastContactMillis = now;
-    this.lastAckSentMillis = now;
+    this.lastAckSentMillis = Long.MIN_VALUE / 2;
   }
 
   // Records a successful append by moving matchIndex and nextIndex forward.

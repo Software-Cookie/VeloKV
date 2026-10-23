@@ -7,8 +7,10 @@ import io.velokv.server.api.AdminServiceImpl;
 import io.velokv.server.api.DeadlineInterceptor;
 import io.velokv.server.api.KvBackend;
 import io.velokv.server.api.KvServiceImpl;
+import io.velokv.server.cluster.RaftBackend;
 import io.velokv.server.config.NodeConfig;
 import io.velokv.server.standalone.StandaloneBackend;
+import io.velokv.server.transport.RaftServiceImpl;
 import io.velokv.storage.engine.EngineOptions;
 import io.velokv.storage.engine.LsmEngine;
 import java.io.IOException;
@@ -85,29 +87,40 @@ public final class VeloKvServer implements AutoCloseable {
         Executors.newScheduledThreadPool(
             2, r -> Thread.ofPlatform().daemon().name("server-timer").unstarted(r));
     ExecutorService handlers = Executors.newVirtualThreadPerTaskExecutor();
-    KvBackend backend = createBackend(config);
+    RaftBackend raft = config.standalone() ? null : RaftBackend.open(config, handlers);
+    KvBackend backend = raft != null ? raft : createStandaloneBackend(config);
     DeadlineInterceptor deadlines = new DeadlineInterceptor(DEFAULT_DEADLINE_MILLIS, scheduler);
-    Server grpc =
+    NettyServerBuilder builder =
         NettyServerBuilder.forPort(config.grpcPort())
             .executor(handlers)
-            .maxInboundMessageSize(8 * 1024 * 1024)
+            .maxInboundMessageSize(16 * 1024 * 1024)
             .addService(
                 ServerInterceptors.intercept(
                     new KvServiceImpl(backend, KvServiceImpl.RequestObserver.NONE), deadlines))
-            .addService(ServerInterceptors.intercept(new AdminServiceImpl(backend), deadlines))
-            .build();
+            .addService(ServerInterceptors.intercept(new AdminServiceImpl(backend), deadlines));
+    if (raft != null) {
+      builder.addService(new RaftServiceImpl(raft::groupNode));
+    }
+    Server grpc = builder.build();
     try {
       grpc.start();
     } catch (IOException e) {
       backend.close();
       throw new UncheckedIOException("cannot bind gRPC port " + config.grpcPort(), e);
     }
-    LOG.info("VeloKV node {} listening on port {}", config.nodeId(), grpc.getPort());
+    if (raft != null) {
+      raft.start();
+    }
+    LOG.info(
+        "VeloKV node {} listening on port {} ({} mode)",
+        config.nodeId(),
+        grpc.getPort(),
+        raft == null ? "standalone" : "raft");
     return new VeloKvServer(config, backend, grpc, handlers, scheduler);
   }
 
-  // Creates the storage backend described by the config.
-  static KvBackend createBackend(NodeConfig config) {
+  // Creates the single-engine development backend (standalone=true).
+  static KvBackend createStandaloneBackend(NodeConfig config) {
     EngineOptions options =
         EngineOptions.builder(config.dataDir().resolve("standalone"))
             .memTableBytes(config.memTableBytes())

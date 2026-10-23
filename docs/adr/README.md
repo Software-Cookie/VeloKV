@@ -11,3 +11,5 @@ Each ADR has four parts: context, options, decision and consequences.
 | [ADR-009](ADR-009-virtual-threads.md) | Virtual threads for gRPC handlers and clients |
 | [ADR-003](ADR-003-raft-threading.md) | One event-loop thread per Raft group |
 | [ADR-010](ADR-010-deterministic-simulation.md) | Deterministic simulation for fault testing |
+| [ADR-004](ADR-004-readindex-vs-leases.md) | ReadIndex by default, leader leases as an option |
+| [ADR-005](ADR-005-state-machine-durability.md) | The Raft log is the write-ahead log of the replicated state machine |

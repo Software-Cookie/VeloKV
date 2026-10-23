@@ -71,42 +71,39 @@ final class ReplicationHandler {
             entries,
             node.commitIndex);
     p.inFlight = true;
-    long sentAt = node.loop.nowMillis();
-    long term = node.currentTerm;
+    Sent sent = new Sent(node.currentTerm, node.loop.nowMillis(), node.reads.currentRound());
     node.transport
         .appendEntries(peer, req)
-        .whenComplete(
-            (resp, err) -> node.run(() -> onAppendResponse(peer, term, sentAt, req, resp, err)));
+        .whenComplete((resp, err) -> node.run(() -> onAppendResponse(peer, sent, req, resp, err)));
   }
+
+  // What the leader remembers about a request it sent: term, send time and read round.
+  private record Sent(long term, long atMillis, long readRound) {}
 
   // Leader side: on success updates progress and tries to advance the commit index; on failure
   // jumps nextIndex back using the conflict hint and retries immediately.
   private void onAppendResponse(
-      String peer,
-      long termAtSend,
-      long sentAt,
-      AppendEntriesRequest req,
-      AppendEntriesResponse resp,
-      Throwable err) {
+      String peer, Sent sent, AppendEntriesRequest req, AppendEntriesResponse resp, Throwable err) {
     FollowerProgress p = node.progress.get(peer);
-    if (p != null && node.currentTerm == termAtSend) {
+    if (p != null && node.currentTerm == sent.term()) {
       p.inFlight = false;
     }
     if (err != null || node.stepDownIfHigherTerm(resp.term())) {
       return;
     }
-    if (node.role != Role.LEADER || node.currentTerm != termAtSend || p == null) {
+    if (node.role != Role.LEADER || node.currentTerm != sent.term() || p == null) {
       return;
     }
     p.lastContactMillis = node.loop.nowMillis();
-    p.lastAckSentMillis = Math.max(p.lastAckSentMillis, sentAt);
+    p.lastAckSentMillis = Math.max(p.lastAckSentMillis, sent.atMillis());
+    node.reads.onAck(p, sent.readRound());
     if (resp.success()) {
       p.onSuccess(resp.matchIndex());
       advanceCommitIndex();
     } else if (req.prevLogIndex() == p.nextIndex - 1) {
       p.onConflict(nextIndexAfterConflict(resp));
     }
-    if (p.nextIndex <= node.log.lastIndex()) {
+    if (p.nextIndex <= node.log.lastIndex() || node.reads.needsRound(p)) {
       replicateTo(peer);
     }
   }
@@ -141,6 +138,7 @@ final class ReplicationHandler {
         && node.log.hasTermAt(majorityIndex)
         && node.log.termAt(majorityIndex) == node.currentTerm) {
       node.commitIndex = majorityIndex;
+      node.onCommitAdvanced();
     }
   }
 
@@ -177,8 +175,9 @@ final class ReplicationHandler {
     }
     appendNewEntries(entries);
     long lastNew = prevIndex + entries.size();
-    if (req.leaderCommit() > node.commitIndex) {
-      node.commitIndex = Math.max(node.commitIndex, Math.min(req.leaderCommit(), lastNew));
+    if (req.leaderCommit() > node.commitIndex && lastNew > node.commitIndex) {
+      node.commitIndex = Math.min(req.leaderCommit(), lastNew);
+      node.onCommitAdvanced();
     }
     return new AppendEntriesResponse(node.currentTerm, true, lastNew, 0, 0);
   }

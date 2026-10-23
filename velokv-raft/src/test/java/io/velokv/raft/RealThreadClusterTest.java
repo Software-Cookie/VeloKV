@@ -8,6 +8,7 @@ import io.velokv.raft.message.RaftMessages.AppendEntriesRequest;
 import io.velokv.raft.message.RaftMessages.AppendEntriesResponse;
 import io.velokv.raft.message.RaftMessages.RequestVoteRequest;
 import io.velokv.raft.message.RaftMessages.RequestVoteResponse;
+import io.velokv.raft.sim.KvTestStateMachine;
 import io.velokv.raft.time.EventLoop;
 import io.velokv.raft.transport.RaftTransport;
 import java.nio.file.Path;
@@ -65,7 +66,12 @@ class RealThreadClusterTest {
         new RaftNode(
             RaftConfig.defaults(id, 0, peers),
             new RaftNode.Dependencies(
-                log, HardStateStore.open(dir.resolve(id), true), transport(), loop));
+                log,
+                HardStateStore.open(dir.resolve(id), true),
+                transport(),
+                loop,
+                new KvTestStateMachine(),
+                loop::execute));
     nodes.put(id, node);
     node.start();
     return node;

@@ -1,0 +1,220 @@
+package io.velokv.server.cluster;
+
+import com.google.protobuf.ByteString;
+import io.velokv.proto.CasOp;
+import io.velokv.proto.ClusterConfigResponse;
+import io.velokv.proto.ClusterStatusResponse;
+import io.velokv.proto.DeleteOp;
+import io.velokv.proto.KvCommand;
+import io.velokv.proto.KvResult;
+import io.velokv.proto.NodeInfo;
+import io.velokv.proto.PeerStatus;
+import io.velokv.proto.PutOp;
+import io.velokv.proto.ShardStatus;
+import io.velokv.raft.NotLeaderException;
+import io.velokv.raft.RaftNode;
+import io.velokv.raft.RaftStatus;
+import io.velokv.server.api.KvBackend;
+import io.velokv.server.api.RoutingException;
+import io.velokv.server.config.NodeConfig;
+import io.velokv.server.transport.PeerChannels;
+import io.velokv.storage.engine.KeyValue;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.Executor;
+
+// KvBackend for clusters: every write becomes a Raft proposal, every read waits for ReadIndex.
+// Raft's NotLeaderException is translated into a routing error carrying the leader's address.
+public final class RaftBackend implements KvBackend {
+
+  private final NodeConfig config;
+  private final PeerChannels channels;
+  private final List<RaftGroup> groups;
+  private final long startedAt = System.currentTimeMillis();
+
+  private RaftBackend(NodeConfig config, PeerChannels channels, List<RaftGroup> groups) {
+    this.config = config;
+    this.channels = channels;
+    this.groups = groups;
+  }
+
+  // Opens one Raft group; callbacks runs result handling off the Raft threads.
+  public static RaftBackend open(NodeConfig config, Executor callbacks) {
+    PeerChannels channels = new PeerChannels(config.peers());
+    List<RaftGroup> groups = new ArrayList<>();
+    groups.add(RaftGroup.open(0, config, channels, callbacks));
+    return new RaftBackend(config, channels, groups);
+  }
+
+  // Starts every Raft group (call after the gRPC server accepts Raft RPCs).
+  public void start() {
+    groups.forEach(RaftGroup::start);
+  }
+
+  // Returns the Raft node of a group, or null if this node does not host it.
+  public RaftNode groupNode(int groupId) {
+    return groupId >= 0 && groupId < groups.size() ? groups.get(groupId).node() : null;
+  }
+
+  // Returns the group that owns the key.
+  RaftGroup groupFor(int shardHint, byte[] key) {
+    return groups.get(0);
+  }
+
+  // Replicates a put through the owning group's Raft log.
+  @Override
+  public CompletableFuture<Void> put(WriteId id, byte[] key, byte[] value) {
+    KvCommand cmd =
+        header(id)
+            .setPut(
+                PutOp.newBuilder()
+                    .setKey(ByteString.copyFrom(key))
+                    .setValue(ByteString.copyFrom(value)))
+            .build();
+    RaftGroup g = groupFor(id.shardHint(), key);
+    return translate(g, g.propose(cmd)).thenAccept(RaftBackend::checked);
+  }
+
+  // Replicates a delete through the owning group's Raft log.
+  @Override
+  public CompletableFuture<Void> delete(WriteId id, byte[] key) {
+    KvCommand cmd =
+        header(id).setDelete(DeleteOp.newBuilder().setKey(ByteString.copyFrom(key))).build();
+    RaftGroup g = groupFor(id.shardHint(), key);
+    return translate(g, g.propose(cmd)).thenAccept(RaftBackend::checked);
+  }
+
+  // Replicates a compare-and-set and returns whether it applied.
+  @Override
+  public CompletableFuture<Boolean> cas(WriteId id, byte[] key, byte[] expected, byte[] newValue) {
+    CasOp.Builder op = CasOp.newBuilder().setKey(ByteString.copyFrom(key));
+    if (expected == null) {
+      op.setExpectAbsent(true);
+    } else {
+      op.setExpected(ByteString.copyFrom(expected));
+    }
+    if (newValue == null) {
+      op.setDelete(true);
+    } else {
+      op.setNewValue(ByteString.copyFrom(newValue));
+    }
+    RaftGroup g = groupFor(id.shardHint(), key);
+    return translate(g, g.propose(header(id).setCas(op).build()))
+        .thenApply(r -> checked(r).getCasSucceeded());
+  }
+
+  // Reads a key linearizably from the owning group.
+  @Override
+  public CompletableFuture<Optional<byte[]>> get(int shardHint, byte[] key) {
+    RaftGroup g = groupFor(shardHint, key);
+    return translate(g, g.get(key));
+  }
+
+  // Scans one group linearizably.
+  @Override
+  public CompletableFuture<List<KeyValue>> scan(int shardId, byte[] start, byte[] end, int limit) {
+    int id = shardId < 0 ? 0 : shardId;
+    if (id >= groups.size()) {
+      return CompletableFuture.failedFuture(new IllegalArgumentException("no shard " + shardId));
+    }
+    RaftGroup g = groups.get(id);
+    return translate(g, g.scan(start, end, limit));
+  }
+
+  // Starts a command builder carrying the client's id and sequence.
+  private static KvCommand.Builder header(WriteId id) {
+    return KvCommand.newBuilder().setClientId(id.clientId()).setSequence(id.sequence());
+  }
+
+  // Throws if the state machine reported an error, otherwise returns the result.
+  private static KvResult checked(KvResult r) {
+    if (!r.getError().isEmpty()) {
+      throw new IllegalStateException(r.getError());
+    }
+    return r;
+  }
+
+  // Turns Raft's NotLeaderException into a routing error with the leader's address.
+  private <T> CompletableFuture<T> translate(RaftGroup g, CompletableFuture<T> f) {
+    return f.handle(
+        (value, error) -> {
+          if (error == null) {
+            return value;
+          }
+          Throwable cause =
+              error instanceof CompletionException && error.getCause() != null
+                  ? error.getCause()
+                  : error;
+          if (cause instanceof NotLeaderException nl) {
+            throw nl.leaderId() == null
+                ? new RoutingException.NoLeader(g.id())
+                : new RoutingException.NotLeader(g.id(), config.members().get(nl.leaderId()));
+          }
+          throw cause instanceof RuntimeException re ? re : new CompletionException(cause);
+        });
+  }
+
+  // Reports Raft and storage status of every group.
+  @Override
+  public ClusterStatusResponse status() {
+    ClusterStatusResponse.Builder b =
+        ClusterStatusResponse.newBuilder()
+            .setNodeId(config.nodeId())
+            .setAddress(config.advertiseAddress())
+            .setUptimeMillis(System.currentTimeMillis() - startedAt);
+    for (RaftGroup g : groups) {
+      RaftStatus s = g.node().status();
+      ShardStatus.Builder sb =
+          ShardStatus.newBuilder()
+              .setShardId(g.id())
+              .setRole(s.role().name())
+              .setTerm(s.term())
+              .setLeaderId(s.leaderId() == null ? "" : s.leaderId())
+              .setCommitIndex(s.commitIndex())
+              .setLastApplied(s.lastApplied())
+              .setLastLogIndex(s.lastLogIndex())
+              .setSnapshotIndex(s.snapshotIndex())
+              .setSstableCount(g.stateMachine().engine().tableCount());
+      for (Map.Entry<String, RaftStatus.Peer> p : s.peers().entrySet()) {
+        sb.addPeers(
+            PeerStatus.newBuilder()
+                .setNodeId(p.getKey())
+                .setMatchIndex(p.getValue().matchIndex())
+                .setNextIndex(p.getValue().nextIndex())
+                .setMillisSinceContact(p.getValue().millisSinceContact()));
+      }
+      b.addShards(sb);
+    }
+    return b.build();
+  }
+
+  // Reports shard count, virtual nodes, node addresses and known leaders.
+  @Override
+  public ClusterConfigResponse config() {
+    ClusterConfigResponse.Builder b =
+        ClusterConfigResponse.newBuilder()
+            .setShardCount(groups.size())
+            .setVirtualNodes(config.virtualNodes());
+    config
+        .members()
+        .forEach((id, addr) -> b.addNodes(NodeInfo.newBuilder().setNodeId(id).setAddress(addr)));
+    for (RaftGroup g : groups) {
+      String leader = g.node().leaderId();
+      if (leader != null) {
+        b.putLeaders(g.id(), leader);
+      }
+    }
+    return b.build();
+  }
+
+  // Closes every group and the peer channels.
+  @Override
+  public void close() {
+    groups.forEach(RaftGroup::close);
+    channels.close();
+  }
+}

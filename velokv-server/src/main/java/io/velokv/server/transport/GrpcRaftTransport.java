@@ -1,0 +1,84 @@
+package io.velokv.server.transport;
+
+import io.grpc.stub.StreamObserver;
+import io.velokv.proto.RaftServiceGrpc;
+import io.velokv.raft.message.RaftMessages;
+import io.velokv.raft.transport.RaftTransport;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+
+// RaftTransport over gRPC for one Raft group. Each call gets a deadline so a dead peer turns into
+// a failed future quickly; Raft simply retries on the next heartbeat.
+public final class GrpcRaftTransport implements RaftTransport {
+
+  private final int groupId;
+  private final PeerChannels channels;
+  private final long voteTimeoutMillis;
+  private final long appendTimeoutMillis;
+
+  // Creates the transport for one group using shared peer channels.
+  public GrpcRaftTransport(
+      int groupId, PeerChannels channels, long voteTimeoutMillis, long appendTimeoutMillis) {
+    this.groupId = groupId;
+    this.channels = channels;
+    this.voteTimeoutMillis = voteTimeoutMillis;
+    this.appendTimeoutMillis = appendTimeoutMillis;
+  }
+
+  // Returns an async stub for a peer with the given deadline.
+  private RaftServiceGrpc.RaftServiceStub stub(String peer, long timeoutMillis) {
+    return RaftServiceGrpc.newStub(channels.channel(peer))
+        .withDeadlineAfter(timeoutMillis, TimeUnit.MILLISECONDS);
+  }
+
+  // Converts the vote request to protobuf, calls the peer, and converts the reply back.
+  @Override
+  public CompletableFuture<RaftMessages.RequestVoteResponse> requestVote(
+      String peer, RaftMessages.RequestVoteRequest request) {
+    CompletableFuture<io.velokv.proto.RequestVoteResponse> f = new CompletableFuture<>();
+    stub(peer, voteTimeoutMillis).requestVote(RaftCodec.toProto(groupId, request), observer(f));
+    return watch(peer, f).thenApply(RaftCodec::fromProto);
+  }
+
+  // Converts the AppendEntries request to protobuf, calls the peer, and converts the reply back.
+  @Override
+  public CompletableFuture<RaftMessages.AppendEntriesResponse> appendEntries(
+      String peer, RaftMessages.AppendEntriesRequest request) {
+    CompletableFuture<io.velokv.proto.AppendEntriesResponse> f = new CompletableFuture<>();
+    stub(peer, appendTimeoutMillis).appendEntries(RaftCodec.toProto(groupId, request), observer(f));
+    return watch(peer, f).thenApply(RaftCodec::fromProto);
+  }
+
+  // Tells the channel pool about failed calls so reconnect backoff stays short.
+  private <T> CompletableFuture<T> watch(String peer, CompletableFuture<T> f) {
+    return f.whenComplete(
+        (v, err) -> {
+          if (err != null) {
+            channels.onFailure(peer);
+          }
+        });
+  }
+
+  // Returns a gRPC observer that completes the future with the single response or the error.
+  static <T> StreamObserver<T> observer(CompletableFuture<T> f) {
+    return new StreamObserver<>() {
+      // Stores the response.
+      @Override
+      public void onNext(T value) {
+        f.complete(value);
+      }
+
+      // Fails the future.
+      @Override
+      public void onError(Throwable t) {
+        f.completeExceptionally(t);
+      }
+
+      // Fails the future if the call ended without a response (a no-op after onNext).
+      @Override
+      public void onCompleted() {
+        f.completeExceptionally(new IllegalStateException("no response"));
+      }
+    };
+  }
+}
