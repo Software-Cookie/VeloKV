@@ -66,6 +66,6 @@ public final class VeloKvCli implements Runnable {
 
   // Opens a client using the global options.
   public VeloKvClient openClient() {
-    return VeloKvClient.connect(servers.split(",")[0].trim(), Duration.ofMillis(timeoutMillis));
+    return VeloKvClient.connect(servers, Duration.ofMillis(timeoutMillis));
   }
 }

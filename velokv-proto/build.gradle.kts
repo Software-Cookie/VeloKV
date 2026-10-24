@@ -24,3 +24,10 @@ protobuf {
         all().forEach { task -> task.plugins { id("grpc") } }
     }
 }
+
+// Coverage reflects hand-written code only (the routing package), not generated protobuf classes.
+tasks.withType<JacocoReport>().configureEach {
+    classDirectories.setFrom(
+        files(classDirectories.files.map { fileTree(it) { exclude("io/velokv/proto/**") } }),
+    )
+}

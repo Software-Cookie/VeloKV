@@ -98,3 +98,15 @@ A dated diary of what was built in each phase, what was learned, and the bugs hi
 - A follower that already holds the snapshot's last entry keeps the log suffix after it; otherwise it discards its whole log.
 
 **Bug hit:** a test waited for the follower's data to appear and then checked its log, but the restore (apply thread) finishes before the log is reset (event thread). Waiting for both conditions fixed it.
+
+## 2026-10-24 — Phase 8: sharding
+
+**Built:** a consistent-hash ring (MurmurHash3, 128 virtual nodes per shard) shared by client and server, one Raft group per shard on every node, WRONG_SHARD checks, and a smart client that caches the layout and leaders, follows NOT_LEADER hints, refreshes on WRONG_SHARD, backs off on UNAVAILABLE, and fans SCAN out to every shard.
+
+**Learned:**
+- With one point per shard, the ring is wildly uneven (107% standard deviation); 128 virtual nodes bring it to 3.7%.
+- Adding a fifth shard moves about 20% of keys, and only to the new shard, which is the whole point of consistent hashing.
+- Hash sharding makes range scans expensive: every shard must be asked, and the client merges and truncates.
+- A smart client removes the routing hop; trailers on errors are enough to keep its cache correct.
+
+**Bug hit:** none in the end; the CLI test's fake server had to learn the `ClusterConfig` call that the smart client now makes first.

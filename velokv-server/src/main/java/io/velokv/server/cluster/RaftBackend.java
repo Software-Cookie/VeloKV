@@ -14,6 +14,7 @@ import io.velokv.proto.ShardStatus;
 import io.velokv.raft.NotLeaderException;
 import io.velokv.raft.RaftNode;
 import io.velokv.raft.RaftStatus;
+import io.velokv.routing.ConsistentHashRing;
 import io.velokv.server.api.KvBackend;
 import io.velokv.server.api.RoutingException;
 import io.velokv.server.config.NodeConfig;
@@ -27,26 +28,36 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executor;
 
-// KvBackend for clusters: every write becomes a Raft proposal, every read waits for ReadIndex.
-// Raft's NotLeaderException is translated into a routing error carrying the leader's address.
+// KvBackend for clusters. The key space is split into shards by a consistent-hash ring; every
+// node hosts one replica of every shard, each shard being its own Raft group with its own log,
+// leader and LSM engine. Writes become Raft proposals in the owning group, reads wait for
+// ReadIndex. Raft's NotLeaderException becomes a routing error carrying the leader's address, and
+// a request that names the wrong shard is answered with WRONG_SHARD.
+//
+// Leaders of different shards are elected independently, so leadership (and write load) spreads
+// over the nodes instead of piling onto one.
 public final class RaftBackend implements KvBackend {
 
   private final NodeConfig config;
   private final PeerChannels channels;
   private final List<RaftGroup> groups;
+  private final ConsistentHashRing ring;
   private final long startedAt = System.currentTimeMillis();
 
   private RaftBackend(NodeConfig config, PeerChannels channels, List<RaftGroup> groups) {
     this.config = config;
     this.channels = channels;
     this.groups = groups;
+    this.ring = new ConsistentHashRing(groups.size(), config.virtualNodes());
   }
 
-  // Opens one Raft group; callbacks runs result handling off the Raft threads.
+  // Opens one Raft group per shard; callbacks runs result handling off the Raft threads.
   public static RaftBackend open(NodeConfig config, Executor callbacks) {
     PeerChannels channels = new PeerChannels(config.peers());
     List<RaftGroup> groups = new ArrayList<>();
-    groups.add(RaftGroup.open(0, config, channels, callbacks));
+    for (int shard = 0; shard < config.shards(); shard++) {
+      groups.add(RaftGroup.open(shard, config, channels, callbacks));
+    }
     return new RaftBackend(config, channels, groups);
   }
 
@@ -60,9 +71,18 @@ public final class RaftBackend implements KvBackend {
     return groupId >= 0 && groupId < groups.size() ? groups.get(groupId).node() : null;
   }
 
-  // Returns the group that owns the key.
+  // Returns the group that owns the key, or throws WRONG_SHARD if the client named another shard.
   RaftGroup groupFor(int shardHint, byte[] key) {
-    return groups.get(0);
+    int shard = ring.shardFor(key);
+    if (shardHint >= 0 && shardHint != shard) {
+      throw new RoutingException.WrongShard(shard);
+    }
+    return groups.get(shard);
+  }
+
+  // Returns the shard that owns the key.
+  public int shardFor(byte[] key) {
+    return ring.shardFor(key);
   }
 
   // Replicates a put through the owning group's Raft log.
@@ -117,7 +137,11 @@ public final class RaftBackend implements KvBackend {
   // Scans one group linearizably.
   @Override
   public CompletableFuture<List<KeyValue>> scan(int shardId, byte[] start, byte[] end, int limit) {
-    int id = shardId < 0 ? 0 : shardId;
+    if (shardId < 0 && groups.size() > 1) {
+      return CompletableFuture.failedFuture(
+          new IllegalArgumentException("scan needs a shard id when there are several shards"));
+    }
+    int id = Math.max(0, shardId);
     if (id >= groups.size()) {
       return CompletableFuture.failedFuture(new IllegalArgumentException("no shard " + shardId));
     }

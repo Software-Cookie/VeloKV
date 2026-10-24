@@ -12,6 +12,8 @@ dependencies {
     implementation(libs.grpc.netty)
 
     testImplementation(libs.grpc.inprocess)
+    testImplementation(project(":velokv-server"))
+    testRuntimeOnly(libs.logback.classic)
 }
 
 application {

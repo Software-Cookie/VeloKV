@@ -10,6 +10,8 @@ import io.grpc.stub.StreamObserver;
 import io.velokv.proto.AdminServiceGrpc;
 import io.velokv.proto.CasRequest;
 import io.velokv.proto.CasResponse;
+import io.velokv.proto.ClusterConfigRequest;
+import io.velokv.proto.ClusterConfigResponse;
 import io.velokv.proto.ClusterStatusRequest;
 import io.velokv.proto.ClusterStatusResponse;
 import io.velokv.proto.DeleteRequest;
@@ -81,7 +83,7 @@ class CliTest {
   void errorsAreReadableAndUsageIsShown() {
     String[] r = run("get", "boom");
     assertThat(r[0]).isEqualTo("1");
-    assertThat(r[2]).contains("UNAVAILABLE", "fake failure");
+    assertThat(r[2]).contains("INTERNAL", "fake failure");
     assertThat(run("cas", "k", "v")[2]).contains("give a new value");
     assertThat(run()[1]).contains("Usage:", "Command-line client for the VeloKV");
   }
@@ -99,7 +101,7 @@ class CliTest {
     public void get(GetRequest r, StreamObserver<GetResponse> o) {
       String k = r.getKey().toStringUtf8();
       if (k.equals("boom")) {
-        o.onError(Status.UNAVAILABLE.withDescription("fake failure").asRuntimeException());
+        o.onError(Status.INTERNAL.withDescription("fake failure").asRuntimeException());
         return;
       }
       String v = data.get(k);
@@ -151,6 +153,13 @@ class CliTest {
 
   // Admin service reporting one leader shard.
   private static final class FakeAdmin extends AdminServiceGrpc.AdminServiceImplBase {
+    // Reports a single-shard layout so the smart client routes everything to this server.
+    @Override
+    public void clusterConfig(ClusterConfigRequest r, StreamObserver<ClusterConfigResponse> o) {
+      o.onNext(ClusterConfigResponse.newBuilder().setShardCount(1).setVirtualNodes(1).build());
+      o.onCompleted();
+    }
+
     @Override
     public void clusterStatus(ClusterStatusRequest r, StreamObserver<ClusterStatusResponse> o) {
       o.onNext(

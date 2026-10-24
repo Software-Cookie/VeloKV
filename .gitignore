@@ -18,3 +18,4 @@ data/
 *.log
 docs/guide/build/
 node_modules/
+.jqwik-database

@@ -13,3 +13,5 @@ Each ADR has four parts: context, options, decision and consequences.
 | [ADR-010](ADR-010-deterministic-simulation.md) | Deterministic simulation for fault testing |
 | [ADR-004](ADR-004-readindex-vs-leases.md) | ReadIndex by default, leader leases as an option |
 | [ADR-005](ADR-005-state-machine-durability.md) | The Raft log is the write-ahead log of the replicated state machine |
+| [ADR-006](ADR-006-smart-client-routing.md) | Smart-client routing instead of a placement service |
+| [ADR-008](ADR-008-hash-sharding.md) | Hash sharding with a consistent-hash ring |
