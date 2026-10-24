@@ -7,6 +7,7 @@ import io.grpc.ManagedChannel;
 import io.grpc.netty.shaded.io.grpc.netty.NettyChannelBuilder;
 import io.velokv.proto.AdminServiceGrpc;
 import io.velokv.proto.ClusterStatusRequest;
+import io.velokv.proto.GetRequest;
 import io.velokv.proto.KvServiceGrpc;
 import io.velokv.proto.PutRequest;
 import io.velokv.proto.RequestHeader;
@@ -62,6 +63,11 @@ class MetricsEndpointTest {
                 .setKey(ByteString.copyFromUtf8("k" + i))
                 .setValue(ByteString.copyFromUtf8("v"))
                 .build());
+      }
+      // A plain client that never sets shard_id must work for keys on every shard.
+      for (int i = 0; i < 20; i++) {
+        var r = kv.get(GetRequest.newBuilder().setKey(ByteString.copyFromUtf8("k" + i)).build());
+        assertThat(r.getFound()).as("k%d", i).isTrue();
       }
       String metrics = get(base + "/metrics").body();
       assertThat(metrics)

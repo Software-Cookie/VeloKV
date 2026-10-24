@@ -163,8 +163,20 @@ public final class VeloKvClient implements AutoCloseable {
     return status(router.firstSeed());
   }
 
-  // Returns live status of the node at the given address.
+  // Returns live status of the node at the given address. If the node that answered advertises a
+  // different address, the channel is talking to a stale IP (the host moved); the channel is
+  // rebuilt, which forces a fresh DNS lookup, and the call is retried once.
   public ClusterStatusResponse status(String address) {
+    ClusterStatusResponse r = statusOnce(address);
+    if (!r.getAddress().isEmpty() && !r.getAddress().equals(address)) {
+      router.resetChannel(address);
+      r = statusOnce(address);
+    }
+    return r;
+  }
+
+  // Calls ClusterStatus once on the channel for the address.
+  private ClusterStatusResponse statusOnce(String address) {
     return AdminServiceGrpc.newBlockingStub(router.channel(address))
         .withDeadlineAfter(timeout.toMillis(), TimeUnit.MILLISECONDS)
         .clusterStatus(ClusterStatusRequest.getDefaultInstance());

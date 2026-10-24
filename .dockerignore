@@ -1,0 +1,14 @@
+# Keep the Docker build context small and reproducible.
+**/build/
+**/out/
+.gradle/
+.git/
+.idea/
+.vscode/
+data/
+docs/
+deploy/
+scripts/
+node_modules/
+**/.jqwik-database
+*.log

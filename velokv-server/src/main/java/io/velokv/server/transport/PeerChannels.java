@@ -51,6 +51,15 @@ public final class PeerChannels implements AutoCloseable {
     }
   }
 
+  // Throws away the channel to a peer that turned out to reach the wrong node; the next call
+  // creates a new channel, which resolves the host name again.
+  public void reset(String peerId) {
+    ManagedChannel old = channels.remove(peerId);
+    if (old != null) {
+      old.shutdownNow();
+    }
+  }
+
   // Returns the address of a peer, or null if unknown.
   public String address(String peerId) {
     return addresses.get(peerId);

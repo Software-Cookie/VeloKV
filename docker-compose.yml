@@ -1,0 +1,105 @@
+# VeloKV local cluster: 3 nodes x 4 shards, web dashboard, Prometheus and Grafana.
+#
+#   docker compose up -d --build          start everything
+#   docker compose run --rm cli put k v   use the CLI inside the cluster network
+#   docker compose down                   stop (add -v to delete data)
+#
+# Dashboard http://localhost:8080 | Grafana http://localhost:3000 | Prometheus http://localhost:9090
+
+x-velokv-node: &velokv-node
+  image: ${VELOKV_REGISTRY:-velokv}/velokv-server:${VELOKV_TAG:-local}
+  build:
+    context: .
+    dockerfile: velokv-server/Dockerfile
+  restart: unless-stopped
+  stop_grace_period: 20s
+
+x-velokv-env: &velokv-env
+  VELOKV_PEERS: n1@velokv-1:9091,n2@velokv-2:9091,n3@velokv-3:9091
+  VELOKV_SHARDS: "4"
+  VELOKV_SNAPSHOT_THRESHOLD: "10000"
+
+services:
+  velokv-1:
+    <<: *velokv-node
+    hostname: velokv-1
+    environment:
+      <<: *velokv-env
+      VELOKV_NODE_ID: n1
+      VELOKV_ADVERTISE_HOST: velokv-1
+    volumes:
+      - velokv-1-data:/data
+
+  velokv-2:
+    <<: *velokv-node
+    hostname: velokv-2
+    environment:
+      <<: *velokv-env
+      VELOKV_NODE_ID: n2
+      VELOKV_ADVERTISE_HOST: velokv-2
+    volumes:
+      - velokv-2-data:/data
+
+  velokv-3:
+    <<: *velokv-node
+    hostname: velokv-3
+    environment:
+      <<: *velokv-env
+      VELOKV_NODE_ID: n3
+      VELOKV_ADVERTISE_HOST: velokv-3
+    volumes:
+      - velokv-3-data:/data
+
+  # One-off CLI container: docker compose run --rm cli get k
+  cli:
+    image: ${VELOKV_REGISTRY:-velokv}/velokv-server:${VELOKV_TAG:-local}
+    profiles: ["tools"]
+    entrypoint: ["velokv", "--server", "velokv-1:9091,velokv-2:9091,velokv-3:9091"]
+    depends_on: [velokv-1, velokv-2, velokv-3]
+
+  dashboard:
+    image: ${VELOKV_REGISTRY:-velokv}/velokv-dashboard:${VELOKV_TAG:-local}
+    build:
+      context: .
+      dockerfile: velokv-dashboard/Dockerfile
+    restart: unless-stopped
+    environment:
+      VELOKV_SERVERS: velokv-1:9091,velokv-2:9091,velokv-3:9091
+    ports:
+      - "8080:8080"
+    depends_on: [velokv-1, velokv-2, velokv-3]
+
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=7d
+    volumes:
+      - ./deploy/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "9090:9090"
+
+  grafana:
+    image: grafana/grafana:11.2.2
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/velokv.json
+    volumes:
+      - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "3000:3000"
+    depends_on: [prometheus]
+
+volumes:
+  velokv-1-data:
+  velokv-2-data:
+  velokv-3-data:
+  prometheus-data:
+  grafana-data:

@@ -13,6 +13,7 @@ import io.velokv.server.metrics.MetricsHttpServer;
 import io.velokv.server.metrics.VeloKvMetrics;
 import io.velokv.server.standalone.StandaloneBackend;
 import io.velokv.server.transport.RaftServiceImpl;
+import io.velokv.server.transport.TargetNodeInterceptor;
 import io.velokv.storage.engine.EngineOptions;
 import io.velokv.storage.engine.LsmEngine;
 import java.io.IOException;
@@ -63,6 +64,8 @@ public final class VeloKvServer implements AutoCloseable {
 
   // Reads config, starts the server, registers a shutdown hook, and blocks until termination.
   public static void main(String[] args) {
+    // Peers are found by host name; keep DNS answers short-lived so a moved node is found again.
+    java.security.Security.setProperty("networkaddress.cache.ttl", "5");
     NodeConfig config = NodeConfig.load(parseConfigPath(args));
     VeloKvServer server = start(config);
     Runtime.getRuntime()
@@ -107,7 +110,9 @@ public final class VeloKvServer implements AutoCloseable {
                 ServerInterceptors.intercept(
                     new AdminServiceImpl(backend, metrics::snapshot), deadlines));
     if (raft != null) {
-      builder.addService(new RaftServiceImpl(raft::groupNode));
+      builder.addService(
+          ServerInterceptors.intercept(
+              new RaftServiceImpl(raft::groupNode), new TargetNodeInterceptor(config.nodeId())));
     }
     Server grpc = builder.build();
     try {

@@ -21,11 +21,12 @@ service KvService {
 }
 
 // Identifies a write for exactly-once semantics: a retry reuses the same client id and sequence.
-// shard_id is the shard the client believes owns the key, or -1 to let the server decide.
+// shard_id is the shard the client believes owns the key; leave it unset (or negative) to let the
+// server decide. It is `optional` so that "unset" is distinguishable from shard 0.
 message RequestHeader {
   string client_id = 1;
   uint64 sequence = 2;
-  int32 shard_id = 3;
+  optional int32 shard_id = 3;
 }
 
 message PutRequest {
@@ -38,7 +39,7 @@ message PutResponse {}
 
 message GetRequest {
   bytes key = 1;
-  int32 shard_id = 2;
+  optional int32 shard_id = 2;
 }
 
 message GetResponse {
@@ -59,7 +60,7 @@ message ScanRequest {
   bytes start_key = 1;
   bytes end_key = 2;
   uint32 limit = 3;
-  int32 shard_id = 4;
+  optional int32 shard_id = 4;
 }
 
 message KeyValue {

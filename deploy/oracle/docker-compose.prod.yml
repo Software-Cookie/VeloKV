@@ -1,0 +1,42 @@
+# Production overrides for the Oracle Cloud VM. Use together with the main file:
+#   docker compose -f docker-compose.yml -f deploy/oracle/docker-compose.prod.yml up -d --no-build
+#
+# Differences from local:
+#   - images come from GHCR (set VELOKV_REGISTRY=ghcr.io/<github-user> and VELOKV_TAG in .env)
+#   - only Caddy is reachable from the internet (ports 80/443, automatic HTTPS)
+#   - the dashboard is served at https://<domain>/ and Grafana at https://<domain>/grafana/
+#   - gRPC, Prometheus and Grafana ports stay inside the Docker network
+
+services:
+  dashboard:
+    ports: !reset []
+
+  prometheus:
+    ports: !reset []
+
+  grafana:
+    ports: !reset []
+    environment:
+      GF_SERVER_ROOT_URL: https://${VELOKV_DOMAIN}/grafana/
+      GF_SERVER_SERVE_FROM_SUB_PATH: "true"
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env}
+
+  caddy:
+    image: caddy:2.8.4
+    restart: unless-stopped
+    environment:
+      VELOKV_DOMAIN: ${VELOKV_DOMAIN:?set VELOKV_DOMAIN in .env}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on: [dashboard, grafana]
+
+volumes:
+  caddy-data:
+  caddy-config:

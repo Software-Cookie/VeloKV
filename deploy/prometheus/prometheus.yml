@@ -1,0 +1,10 @@
+# Scrapes every VeloKV node's /metrics endpoint (port 9100 inside the Compose network).
+global:
+  scrape_interval: 5s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: velokv
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["velokv-1:9100", "velokv-2:9100", "velokv-3:9100"]

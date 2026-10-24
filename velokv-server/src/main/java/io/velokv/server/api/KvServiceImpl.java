@@ -72,7 +72,7 @@ public final class KvServiceImpl extends KvServiceGrpc.KvServiceImplBase {
         () -> {
           byte[] key = req.getKey().toByteArray();
           LsmEngine.validateSizes(key, new byte[0]);
-          return backend.get(req.getShardId(), key);
+          return backend.get(req.hasShardId() ? req.getShardId() : -1, key);
         },
         v ->
             v.map(
@@ -110,7 +110,7 @@ public final class KvServiceImpl extends KvServiceGrpc.KvServiceImplBase {
             throw new IllegalArgumentException("limit must be at most " + MAX_SCAN_LIMIT);
           }
           return backend.scan(
-              req.getShardId(),
+              req.hasShardId() ? req.getShardId() : -1,
               req.getStartKey().toByteArray(),
               req.getEndKey().toByteArray(),
               limit);
@@ -144,7 +144,7 @@ public final class KvServiceImpl extends KvServiceGrpc.KvServiceImplBase {
 
   // Converts the protobuf header into the backend's write id.
   private static KvBackend.WriteId writeId(RequestHeader h) {
-    int shard = h.getShardId();
+    int shard = h.hasShardId() ? h.getShardId() : -1;
     return new KvBackend.WriteId(h.getClientId(), h.getSequence(), shard < 0 ? -1 : shard);
   }
 

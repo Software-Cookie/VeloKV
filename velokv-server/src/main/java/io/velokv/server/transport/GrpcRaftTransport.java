@@ -1,9 +1,13 @@
 package io.velokv.server.transport;
 
+import io.grpc.Metadata;
+import io.grpc.Status;
+import io.grpc.stub.MetadataUtils;
 import io.grpc.stub.StreamObserver;
 import io.velokv.proto.RaftServiceGrpc;
 import io.velokv.raft.message.RaftMessages;
 import io.velokv.raft.transport.RaftTransport;
+import io.velokv.server.api.GrpcErrors;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
@@ -28,9 +32,13 @@ public final class GrpcRaftTransport implements RaftTransport {
     this.appendTimeoutMillis = appendTimeoutMillis;
   }
 
-  // Returns an async stub for a peer with the given deadline.
+  // Returns an async stub for a peer with the given deadline; every call names its target node so
+  // a request that reaches the wrong node (stale IP) is refused instead of miscounted.
   private RaftServiceGrpc.RaftServiceStub stub(String peer, long timeoutMillis) {
+    Metadata headers = new Metadata();
+    headers.put(TargetNodeInterceptor.TARGET, peer);
     return RaftServiceGrpc.newStub(channels.channel(peer))
+        .withInterceptors(MetadataUtils.newAttachHeadersInterceptor(headers))
         .withDeadlineAfter(timeoutMillis, TimeUnit.MILLISECONDS);
   }
 
@@ -62,11 +70,19 @@ public final class GrpcRaftTransport implements RaftTransport {
     return watch(peer, f).thenApply(RaftCodec::fromProto);
   }
 
-  // Tells the channel pool about failed calls so reconnect backoff stays short.
+  // Tells the channel pool about failed calls: short reconnect backoff, and a fresh channel when
+  // the call reached the wrong node.
   private <T> CompletableFuture<T> watch(String peer, CompletableFuture<T> f) {
     return f.whenComplete(
         (v, err) -> {
-          if (err != null) {
+          if (err == null) {
+            return;
+          }
+          Metadata trailers = Status.trailersFromThrowable(err);
+          if (trailers != null
+              && TargetNodeInterceptor.WRONG_NODE.equals(trailers.get(GrpcErrors.ERROR))) {
+            channels.reset(peer);
+          } else {
             channels.onFailure(peer);
           }
         });

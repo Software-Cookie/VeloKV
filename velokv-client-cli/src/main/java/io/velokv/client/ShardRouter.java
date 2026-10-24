@@ -131,7 +131,7 @@ final class ShardRouter implements AutoCloseable {
         return result;
       } catch (StatusRuntimeException e) {
         last = e;
-        if (!handle(e, shard, attempt)) {
+        if (!handle(e, shard, address, attempt)) {
           throw e;
         }
       }
@@ -140,11 +140,18 @@ final class ShardRouter implements AutoCloseable {
   }
 
   // Updates the cached view after a failure; returns false if the error is not retryable.
-  private boolean handle(StatusRuntimeException e, int shard, int attempt) {
+  private boolean handle(StatusRuntimeException e, int shard, String address, int attempt) {
     Metadata trailers = e.getTrailers();
     String kind = trailers == null ? null : trailers.get(ERROR);
     if ("NOT_LEADER".equals(kind)) {
       String leader = trailers.get(LEADER);
+      if (address.equals(leader)) {
+        // The node we reached says the leader lives at the address we just called: our channel
+        // points at a stale IP for that host name. Rebuild it so the name is resolved again.
+        resetChannel(address);
+        backoff(attempt);
+        return true;
+      }
       if (leader != null) {
         knownAddresses.add(leader);
         leaders.put(shard, leader);
@@ -191,6 +198,16 @@ final class ShardRouter implements AutoCloseable {
                 .usePlaintext()
                 .maxInboundMessageSize(16 * 1024 * 1024)
                 .build());
+  }
+
+  // Drops the channel to an address so the next call resolves the host name again. Needed when a
+  // node restarts with a new IP (e.g. a recreated container): gRPC may otherwise reconnect to the
+  // cached old IP, which can now belong to a different node.
+  void resetChannel(String address) {
+    ManagedChannel old = channels.remove(address);
+    if (old != null) {
+      old.shutdownNow();
+    }
   }
 
   // Returns the first seed address, used for node-specific admin calls.

@@ -74,6 +74,8 @@ class CliTest {
         .contains("user:1 = Ada", "user:2 = Grace", "(2 entries)");
     assertThat(run("cas", "user:1", "Ada", "Ada King")[1]).isEqualTo("OK");
     assertThat(run("cas", "user:1", "Ada", "x")[0]).isEqualTo("2");
+    assertThat(run("cas", "fresh", "--absent", "new")[1]).isEqualTo("OK");
+    assertThat(run("get", "fresh")[1]).isEqualTo("new");
     assertThat(run("del", "user:1")[1]).isEqualTo("OK");
     assertThat(run("get", "user:1")[1]).isEqualTo("(nil)");
     assertThat(run("cluster", "status")[1]).contains("shard", "LEADER", "n1");
@@ -84,7 +86,7 @@ class CliTest {
     String[] r = run("get", "boom");
     assertThat(r[0]).isEqualTo("1");
     assertThat(r[2]).contains("INTERNAL", "fake failure");
-    assertThat(run("cas", "k", "v")[2]).contains("give a new value");
+    assertThat(run("cas", "k", "v")[2]).contains("expected 2 value(s)");
     assertThat(run()[1]).contains("Usage:", "Command-line client for the VeloKV");
   }
 
@@ -142,7 +144,10 @@ class CliTest {
     @Override
     public void cas(CasRequest r, StreamObserver<CasResponse> o) {
       String k = r.getKey().toStringUtf8();
-      boolean ok = r.getExpected().toStringUtf8().equals(data.get(k));
+      boolean ok =
+          r.getExpectAbsent()
+              ? !data.containsKey(k)
+              : r.getExpected().toStringUtf8().equals(data.get(k));
       if (ok) {
         data.put(k, r.getNewValue().toStringUtf8());
       }

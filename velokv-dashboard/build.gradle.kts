@@ -15,3 +15,6 @@ dependencies {
 
     testImplementation("org.springframework.boot:spring-boot-starter-test")
 }
+
+// Only the executable Spring Boot jar is needed (keeps the Docker COPY unambiguous).
+tasks.named<Jar>("jar") { enabled = false }
