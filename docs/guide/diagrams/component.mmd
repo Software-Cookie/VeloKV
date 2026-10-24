@@ -1,0 +1,27 @@
+flowchart LR
+    subgraph Clients
+        direction TB
+        C["velokv CLI / application<br/>smart client: hash ring<br/>+ leader cache"]
+        D["Web dashboard"]
+        P["Prometheus + Grafana"]
+    end
+    subgraph N1["Node n1 (n2 and n3 are identical)"]
+        direction TB
+        G["gRPC server<br/>KvService, AdminService, RaftService"]
+        B["RaftBackend<br/>key -> shard (hash ring)"]
+        R["RaftNode per shard<br/>event loop + apply thread"]
+        S["KV state machine<br/>exactly-once sessions"]
+        L["LsmEngine per shard"]
+        M["/metrics and /health"]
+        G --> B --> R --> S --> L
+    end
+    subgraph Peers["Other replicas"]
+        direction TB
+        N2["Node n2"]
+        N3["Node n3"]
+    end
+    C -- "gRPC to the shard leader" --> G
+    D -- "ClusterStatus" --> G
+    P -- "scrape" --> M
+    R <-- "Raft RPCs" --> N2
+    R <-- "Raft RPCs" --> N3

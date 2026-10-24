@@ -1,0 +1,17 @@
+sequenceDiagram
+    autonumber
+    participant C as Client
+    participant L as Leader
+    participant P as Followers
+    participant E as LsmEngine
+    C->>L: Get(key)
+    L->>L: wait until an entry of my term is committed
+    L->>L: readIndex = commitIndex, start heartbeat round r
+    L->>P: AppendEntries (heartbeat) tagged with round r
+    P-->>L: acknowledgements from a majority
+    L->>L: still leader, wait until lastApplied >= readIndex
+    L->>E: get(key)
+    E->>E: active memtable, immutable memtable, then SSTables newest to oldest
+    E->>E: per SSTable: key range, Bloom filter, sparse index, block cache, block search
+    E-->>L: value or not found
+    L-->>C: response

@@ -1,0 +1,23 @@
+sequenceDiagram
+    autonumber
+    participant C as Client
+    participant L as Leader (shard k)
+    participant F1 as Follower 1
+    participant F2 as Follower 2
+    participant SM as State machine
+    participant E as LsmEngine
+    C->>L: Put(key, value, clientId, seq)
+    L->>L: batch proposals, append to Raft log, one fsync
+    par replicate
+        L->>F1: AppendEntries(prevIndex, prevTerm, entries, commit)
+        L->>F2: AppendEntries
+    end
+    F1->>F1: consistency check, append, fsync
+    F1-->>L: success, matchIndex
+    L->>L: majority has it and it is from my term: commit
+    L->>SM: apply(index, command) on apply thread
+    SM->>SM: session table: new or duplicate?
+    SM->>E: put(key, value) into memtable (skip list)
+    SM-->>L: result
+    L-->>C: OK
+    Note over E: memtable full: freeze, background flush to SSTable, then size-tiered compaction

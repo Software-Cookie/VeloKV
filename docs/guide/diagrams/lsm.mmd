@@ -1,0 +1,9 @@
+flowchart LR
+    W["put / delete"] --> MT["Active memtable<br/>(skip list)"]
+    W -. "standalone mode only" .-> WAL["WAL segments<br/>CRC32C per record"]
+    MT -- "full: freeze" --> IMT["Immutable<br/>memtable"]
+    IMT -- "background flush" --> SST["SSTables, newest first<br/>each with Bloom filter<br/>and sparse index"]
+    SST -- "similar-sized run" --> CMP["Compactor<br/>size-tiered,<br/>k-way merge (min-heap)"]
+    CMP -- "one merged table" --> SST
+    CMP -. "log edit, then install" .-> MAN["MANIFEST<br/>live table list"]
+    R["get"] --> O["search order:<br/>1. active memtable<br/>2. immutable memtable<br/>3. SSTables newest to oldest,<br/>skipping any whose<br/>Bloom filter says no"]

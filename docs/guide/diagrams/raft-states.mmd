@@ -1,0 +1,10 @@
+flowchart LR
+    S(( start )) --> F[Follower]
+    F -- "election timeout<br/>150-300 ms" --> PC[Pre-candidate]
+    PC -- "pre-votes from<br/>a majority" --> C[Candidate]
+    C -- "votes from<br/>a majority" --> L[Leader]
+    PC -. "refused: a leader<br/>is still alive" .-> F
+    C -. "sees a leader or<br/>a higher term" .-> F
+    L -. "sees a higher term or<br/>loses its majority" .-> F
+    C -- "split vote:<br/>new timeout" --> C
+    L -- "heartbeat every 50 ms:<br/>replicate and commit" --> L

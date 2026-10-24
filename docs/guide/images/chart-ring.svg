@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="478" viewBox="0 0 760 478" font-family="Segoe UI, Arial, sans-serif">
+<rect width="100%" height="100%" fill="white"/>
+<text x="20" y="30" font-size="17" font-weight="600" fill="#1c2230">Keys per shard, 1,000,000 keys, 4 shards</text>
+<text x="20" y="50" font-size="12" fill="#667085">keys (std dev 3.74% with 128 virtual nodes, 106.62% with 1)</text>
+<text x="220" y="92" font-size="13" text-anchor="end" fill="#1c2230">128 vnodes: shard 0</text>
+<rect x="230" y="76" width="120.5" height="24" rx="3" fill="#2f6fed"/>
+<text x="358.5" y="93" font-size="13" fill="#1c2230">233,911</text>
+<text x="220" y="138" font-size="13" text-anchor="end" fill="#1c2230">128 vnodes: shard 1</text>
+<rect x="230" y="122" width="130.8" height="24" rx="3" fill="#2f6fed"/>
+<text x="368.8" y="139" font-size="13" fill="#1c2230">253,862</text>
+<text x="220" y="184" font-size="13" text-anchor="end" fill="#1c2230">128 vnodes: shard 2</text>
+<rect x="230" y="168" width="131.6" height="24" rx="3" fill="#2f6fed"/>
+<text x="369.6" y="185" font-size="13" fill="#1c2230">255,489</text>
+<text x="220" y="230" font-size="13" text-anchor="end" fill="#1c2230">128 vnodes: shard 3</text>
+<rect x="230" y="214" width="132.3" height="24" rx="3" fill="#2f6fed"/>
+<text x="370.3" y="231" font-size="13" fill="#1c2230">256,738</text>
+<text x="220" y="276" font-size="13" text-anchor="end" fill="#1c2230">1 vnode: shard 0</text>
+<rect x="230" y="260" width="356.5" height="24" rx="3" fill="#b8c0cc"/>
+<text x="594.5" y="277" font-size="13" fill="#1c2230">691,999</text>
+<text x="220" y="322" font-size="13" text-anchor="end" fill="#1c2230">1 vnode: shard 1</text>
+<rect x="230" y="306" width="35.7" height="24" rx="3" fill="#b8c0cc"/>
+<text x="273.7" y="323" font-size="13" fill="#1c2230">69,272</text>
+<text x="220" y="368" font-size="13" text-anchor="end" fill="#1c2230">1 vnode: shard 2</text>
+<rect x="230" y="352" width="7.4" height="24" rx="3" fill="#b8c0cc"/>
+<text x="245.4" y="369" font-size="13" fill="#1c2230">14,384</text>
+<text x="220" y="414" font-size="13" text-anchor="end" fill="#1c2230">1 vnode: shard 3</text>
+<rect x="230" y="398" width="115.6" height="24" rx="3" fill="#b8c0cc"/>
+<text x="353.6" y="415" font-size="13" fill="#1c2230">224,345</text>
+<line x1="358.8" y1="62" x2="358.8" y2="438" stroke="#d92d20" stroke-width="2" stroke-dasharray="6 4"/>
+<text x="358.8" y="456" font-size="12" text-anchor="middle" fill="#d92d20">perfectly even</text>
+</svg>

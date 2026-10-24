@@ -123,3 +123,27 @@ A dated diary of what was built in each phase, what was learned, and the bugs hi
 - Check-quorum shrinks the window in which a deposed leader can serve stale reads to about 300 ms, so random testing rarely hits it; a targeted test covers that case.
 
 **Bugs hit:** (1) the checker ran out of memory on long histories with many unknown outcomes; (2) the simulated client hung on stuck proposals; (3) the JMH run exposed a shutdown race: a compaction queued just before `close()` failed with "engine is closed" and was recorded as a background error. Background jobs now stop scheduling when shutdown begins.
+
+## 2026-10-24 — Phase 10: production readiness
+
+**Built:** Micrometer metrics exported at `/metrics` (Raft term, leadership, commit index, commit lag, flushes, compaction bytes, SSTable counts, cache hit rate, per-operation latency histograms) and a `/health` endpoint; node metrics in `ClusterStatus`; a Spring Boot dashboard with server-sent events and hand-drawn SVG sparklines; multi-stage Docker images whose build stage runs on the builder's native platform; Docker Compose with 3 nodes, dashboard, Prometheus and a provisioned Grafana dashboard; a release workflow that builds amd64 and arm64 images, pushes to GHCR and redeploys over SSH; an Oracle Cloud guide with Caddy HTTPS, DuckDNS, keep-alive and nightly backups.
+
+**Learned:**
+- Building multi-arch Java images is cheap if only the runtime stage is per-architecture: `FROM --platform=$BUILDPLATFORM` keeps Gradle off QEMU.
+- A BuildKit cache mount for `~/.gradle` makes container builds survive flaky downloads and speeds up rebuilds.
+- Several servers in one test JVM must not share fixed ports, including the metrics port.
+- Node addresses advertised inside Docker do not resolve from the host; a `cli` service inside the Compose network is the clean way to use the CLI.
+
+**Bug hit:** the first image build timed out downloading the Gradle distribution inside the container; a longer wrapper timeout and a cache mount fixed it.
+
+## 2026-10-24 — Phase 11: documentation
+
+**Built:** `docs/guide/VeloKV_Build_Guide.md` and its PDF (architecture diagrams rendered from Mermaid, benchmark charts drawn as SVG, build log per phase, concept deep dives, ADR summary, testing results, benchmarks, run and deploy instructions, interview preparation, resume bullets, glossary), plus a final README with measured results.
+
+**Learned:** auto-laid-out diagrams need a second look; the first component diagram crossed most of its edges and had to be redrawn left to right.
+
+**Phase 10 follow-up bug (found in the Docker end-to-end test):** after recreating two containers their IPs swapped, and the dashboard showed `n3` under `velokv-1`'s address. gRPC channels and the JVM's 30-second DNS cache kept using old IPs. For Raft this could credit one follower's acknowledgement to another. Fix (ADR-011): every Raft RPC carries the target node id and a receiver refuses requests meant for someone else; the sender rebuilds its channel; DNS caching is cut to 5 s; the smart client checks node identity too. Recovery after an IP swap is now about 2 seconds.
+
+**Two more findings from running the real image with Testcontainers:**
+- Proto3 has no "unset" for plain `int32`: an unset `shard_id` reads as 0, a valid shard. A plain gRPC client that never sets it got `WRONG_SHARD` for keys outside shard 0. `shard_id` is now `optional` (field presence), and the server treats "unset" as "decide for me".
+- Testcontainers 1.20.3 could not talk to Docker Engine 29 (HTTP 400: its default API version is no longer accepted); 1.21.4 negotiates the version. `DockerImageTest` starts the real `velokv-server` image, waits for `/health`, and does a put/get over gRPC; it skips when Docker or the image is missing (as in CI).

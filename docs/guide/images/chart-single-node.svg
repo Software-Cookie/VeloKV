@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="294" viewBox="0 0 760 294" font-family="Segoe UI, Arial, sans-serif">
+<rect width="100%" height="100%" fill="white"/>
+<text x="20" y="30" font-size="17" font-weight="600" fill="#1c2230">Single-node throughput (JMH, 100-byte values)</text>
+<text x="20" y="50" font-size="12" fill="#667085">operations per second (log scale)</text>
+<text x="220" y="92" font-size="13" text-anchor="end" fill="#1c2230">writes, fsync every 5 ms</text>
+<rect x="230" y="76" width="320.6" height="24" rx="3" fill="#2f6fed"/>
+<text x="558.6" y="93" font-size="13" fill="#1c2230">219,005</text>
+<text x="220" y="138" font-size="13" text-anchor="end" fill="#1c2230">writes, no fsync</text>
+<rect x="230" y="122" width="322.1" height="24" rx="3" fill="#2f6fed"/>
+<text x="560.1" y="139" font-size="13" fill="#1c2230">231,514</text>
+<text x="220" y="184" font-size="13" text-anchor="end" fill="#1c2230">reads, key exists (4 thr)</text>
+<rect x="230" y="168" width="370.3" height="24" rx="3" fill="#2f6fed"/>
+<text x="608.3" y="185" font-size="13" fill="#1c2230">1,472,019</text>
+<text x="220" y="230" font-size="13" text-anchor="end" fill="#1c2230">reads, key missing (4 thr)</text>
+<rect x="230" y="214" width="406.4" height="24" rx="3" fill="#b8c0cc"/>
+<text x="644.4" y="231" font-size="13" fill="#1c2230">5,861,853</text>
+<line x1="512.1" y1="62" x2="512.1" y2="254" stroke="#d92d20" stroke-width="2" stroke-dasharray="6 4"/>
+<text x="512.1" y="272" font-size="12" text-anchor="middle" fill="#d92d20">write target 50k</text>
+</svg>

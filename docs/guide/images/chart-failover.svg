@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="248" viewBox="0 0 760 248" font-family="Segoe UI, Arial, sans-serif">
+<rect width="100%" height="100%" fill="white"/>
+<text x="20" y="30" font-size="17" font-weight="600" fill="#1c2230">Leader failover: longest write gap on shard 0</text>
+<text x="20" y="50" font-size="12" fill="#667085">milliseconds (kill the shard leader under load)</text>
+<text x="220" y="92" font-size="13" text-anchor="end" fill="#1c2230">round 1</text>
+<rect x="230" y="76" width="129.1" height="24" rx="3" fill="#2f6fed"/>
+<text x="367.1" y="93" font-size="13" fill="#1c2230">362</text>
+<text x="220" y="138" font-size="13" text-anchor="end" fill="#1c2230">round 2</text>
+<rect x="230" y="122" width="115.9" height="24" rx="3" fill="#2f6fed"/>
+<text x="353.9" y="139" font-size="13" fill="#1c2230">325</text>
+<text x="220" y="184" font-size="13" text-anchor="end" fill="#1c2230">round 3</text>
+<rect x="230" y="168" width="258.8" height="24" rx="3" fill="#2f6fed"/>
+<text x="496.8" y="185" font-size="13" fill="#1c2230">726</text>
+<line x1="586.5" y1="62" x2="586.5" y2="208" stroke="#d92d20" stroke-width="2" stroke-dasharray="6 4"/>
+<text x="586.5" y="226" font-size="12" text-anchor="middle" fill="#d92d20">target 1 s</text>
+</svg>

@@ -10,7 +10,7 @@ flowchart LR
     CLI -- gRPC --> N2
     CLI -- gRPC --> N3
     subgraph N1[Node 1]
-        G1[gRPC server] --> SM1[ShardManager]
+        G1[gRPC server] --> SM1[RaftBackend]
         SM1 --> R1a[RaftNode shard 0]
         SM1 --> R1b[RaftNode shard 1..N]
         R1a --> KV1[KV state machine]
@@ -35,7 +35,7 @@ flowchart LR
 |---|---|
 | Smart client | Fetches the ring and leader hints once, hashes each key to a shard, sends the request straight to that shard's leader, follows redirects. |
 | gRPC server | Validates requests, enforces deadlines, maps errors to gRPC status codes. |
-| ShardManager | Hosts one Raft group per shard in the same process, routes requests and Raft messages by shard id. |
+| RaftBackend | Hosts one Raft group per shard in the same process (each a `RaftGroup`), routes requests by the hash ring and Raft messages by group id. |
 | RaftNode | Leader election, log replication, commit, snapshots, ReadIndex. One event-loop thread per group. |
 | KV state machine | Applies committed commands (PUT, DELETE, CAS) to the LSM engine, de-duplicates retries by client id and sequence number. |
 | LsmEngine | WAL, skip-list memtable, SSTables with Bloom filters and sparse index, LRU block cache, size-tiered compaction, manifest. |
@@ -105,7 +105,7 @@ stateDiagram-v2
 | velokv-storage | `io.velokv.storage.{common,wal,memtable,bloom,sstable,iterator,cache,compaction,manifest,engine}` |
 | velokv-raft | `io.velokv.raft`, `.log`, `.message`, `.snapshot`, `.transport`, `.time`; test fixtures `io.velokv.raft.sim`, `io.velokv.raft.check` |
 | velokv-proto | generated `io.velokv.proto`, `io.velokv.routing` (consistent-hash ring shared by client and server) |
-| velokv-server | `io.velokv.server.{api,config,statemachine,sharding,transport,metrics}` |
+| velokv-server | `io.velokv.server.{api,config,cluster,statemachine,transport,metrics,standalone}` |
 | velokv-client-cli | `io.velokv.client`, `io.velokv.cli` |
 | velokv-dashboard | `io.velokv.dashboard` |
 | velokv-bench | `io.velokv.bench` (JMH), `io.velokv.bench.load` (YCSB-style load generator) |
