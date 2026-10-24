@@ -58,6 +58,7 @@ final class BackgroundJobs {
   private final ExecutorService flushThread = daemon("lsm-flush");
   private final ExecutorService compactionThread = daemon("lsm-compaction");
   private final AtomicBoolean compactionScheduled = new AtomicBoolean();
+  private volatile boolean stopping;
   final AtomicLong flushCount = new AtomicLong();
   final AtomicLong flushBytes = new AtomicLong();
   final AtomicLong compactionCount = new AtomicLong();
@@ -115,7 +116,9 @@ final class BackgroundJobs {
 
   // Starts a compaction pass on the compaction thread unless one is already queued or running.
   void maybeScheduleCompaction() {
-    if (options.backgroundCompaction() && compactionScheduled.compareAndSet(false, true)) {
+    if (options.backgroundCompaction()
+        && !stopping
+        && compactionScheduled.compareAndSet(false, true)) {
       compactionThread.execute(this::compactUntilQuiet);
     }
   }
@@ -129,10 +132,14 @@ final class BackgroundJobs {
   private void compactUntilQuiet() {
     compactionScheduled.set(false);
     try {
-      while (compactOnce()) {
+      while (!stopping && compactOnce()) {
         LOG.debug("compaction pass finished");
       }
     } catch (RuntimeException e) {
+      if (stopping) {
+        // The engine closed while this pass was starting; the work is simply not needed.
+        return;
+      }
       LOG.error("compaction failed", e);
       engine.onBackgroundError(e);
     }
@@ -170,8 +177,14 @@ final class BackgroundJobs {
     }
   }
 
-  // Lets queued jobs finish, then stops both threads.
+  // Stops scheduling new compactions; called first when the engine closes.
+  void stopAccepting() {
+    stopping = true;
+  }
+
+  // Lets queued flushes finish, skips pending compactions, then stops both threads.
   void shutdown() {
+    stopping = true;
     flushThread.shutdown();
     awaitQuietly(flushThread);
     compactionThread.shutdown();

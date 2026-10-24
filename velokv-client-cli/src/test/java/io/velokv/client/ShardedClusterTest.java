@@ -51,6 +51,7 @@ class ShardedClusterTest {
     p.setProperty("peers", String.join(",", peers));
     p.setProperty("shards", "4");
     p.setProperty("raft.fsync", "false");
+    p.setProperty("metrics.port", "0");
     servers.put(id, VeloKvServer.start(NodeConfig.fromProperties(p, Map.of())));
   }
 

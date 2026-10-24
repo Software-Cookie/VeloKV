@@ -110,3 +110,16 @@ A dated diary of what was built in each phase, what was learned, and the bugs hi
 - A smart client removes the routing hop; trailers on errors are enough to keep its cache correct.
 
 **Bug hit:** none in the end; the CLI test's fake server had to learn the `ClusterConfig` call that the smart client now makes first.
+
+## 2026-10-24 — Phase 9: correctness testing and benchmarks
+
+**Built:** a linearizability checker (Wing & Gong search with Lowe's memoization, unknown-outcome operations), simulated clients that record histories, a 200-seed randomized fault test (loss, delay, reordering, partitions, crashes, frequent snapshots) that checks linearizability, replica convergence and log matching, JMH benchmarks for the storage engine, a YCSB-style load generator (Zipfian keys, HdrHistogram, virtual-thread clients) and an in-process 3-node cluster benchmark.
+
+**Measured:** 219k writes/s and 1.47M reads/s on one node; 14.6 ms p99 write latency and 325-726 ms failover on a 3-node cluster with fsync; 200/200 fault seeds pass.
+
+**Learned:**
+- Operations with unknown outcomes double the checker's search space each; because retries are de-duplicated, clients can retry until success and keep them rare.
+- A fault test must be checked against planted bugs. The first version could not catch even a blatant stale-read bug, because a simulated proposal to a stuck leader never timed out, so that client stopped producing traffic. Adding a virtual-time timeout per attempt fixed it.
+- Check-quorum shrinks the window in which a deposed leader can serve stale reads to about 300 ms, so random testing rarely hits it; a targeted test covers that case.
+
+**Bugs hit:** (1) the checker ran out of memory on long histories with many unknown outcomes; (2) the simulated client hung on stuck proposals; (3) the JMH run exposed a shutdown race: a compaction queued just before `close()` failed with "engine is closed" and was recorded as a background error. Background jobs now stop scheduling when shutdown begins.

@@ -18,6 +18,7 @@ import io.velokv.routing.ConsistentHashRing;
 import io.velokv.server.api.KvBackend;
 import io.velokv.server.api.RoutingException;
 import io.velokv.server.config.NodeConfig;
+import io.velokv.server.metrics.VeloKvMetrics;
 import io.velokv.server.transport.PeerChannels;
 import io.velokv.storage.engine.KeyValue;
 import java.util.ArrayList;
@@ -233,6 +234,21 @@ public final class RaftBackend implements KvBackend {
       }
     }
     return b.build();
+  }
+
+  // Registers Raft and storage gauges for every shard.
+  @Override
+  public void bindMetrics(VeloKvMetrics metrics) {
+    for (RaftGroup g : groups) {
+      metrics.bindRaft(g.id(), g.node()::status);
+      metrics.bindStorage(g.id(), g::engineStats);
+    }
+  }
+
+  // Healthy once every shard on this node knows who its leader is.
+  @Override
+  public boolean healthy() {
+    return groups.stream().allMatch(g -> g.node().leaderId() != null);
   }
 
   // Closes every group and the peer channels.

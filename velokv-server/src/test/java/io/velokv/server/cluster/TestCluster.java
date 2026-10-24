@@ -59,6 +59,7 @@ final class TestCluster implements AutoCloseable {
     p.setProperty("peers", String.join(",", peers));
     p.setProperty("shards", Integer.toString(shards));
     p.setProperty("raft.fsync", "false");
+    p.setProperty("metrics.port", "0");
     p.putAll(extra);
     return NodeConfig.fromProperties(p, Map.of());
   }

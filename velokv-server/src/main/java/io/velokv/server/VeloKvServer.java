@@ -9,6 +9,8 @@ import io.velokv.server.api.KvBackend;
 import io.velokv.server.api.KvServiceImpl;
 import io.velokv.server.cluster.RaftBackend;
 import io.velokv.server.config.NodeConfig;
+import io.velokv.server.metrics.MetricsHttpServer;
+import io.velokv.server.metrics.VeloKvMetrics;
 import io.velokv.server.standalone.StandaloneBackend;
 import io.velokv.server.transport.RaftServiceImpl;
 import io.velokv.storage.engine.EngineOptions;
@@ -42,18 +44,21 @@ public final class VeloKvServer implements AutoCloseable {
   private final Server grpc;
   private final ExecutorService handlers;
   private final ScheduledExecutorService scheduler;
+  private final MetricsHttpServer metricsServer;
 
   private VeloKvServer(
       NodeConfig config,
       KvBackend backend,
       Server grpc,
       ExecutorService handlers,
-      ScheduledExecutorService scheduler) {
+      ScheduledExecutorService scheduler,
+      MetricsHttpServer metricsServer) {
     this.config = config;
     this.backend = backend;
     this.grpc = grpc;
     this.handlers = handlers;
     this.scheduler = scheduler;
+    this.metricsServer = metricsServer;
   }
 
   // Reads config, starts the server, registers a shutdown hook, and blocks until termination.
@@ -89,15 +94,18 @@ public final class VeloKvServer implements AutoCloseable {
     ExecutorService handlers = Executors.newVirtualThreadPerTaskExecutor();
     RaftBackend raft = config.standalone() ? null : RaftBackend.open(config, handlers);
     KvBackend backend = raft != null ? raft : createStandaloneBackend(config);
+    VeloKvMetrics metrics = new VeloKvMetrics(config.nodeId());
+    backend.bindMetrics(metrics);
     DeadlineInterceptor deadlines = new DeadlineInterceptor(DEFAULT_DEADLINE_MILLIS, scheduler);
     NettyServerBuilder builder =
         NettyServerBuilder.forPort(config.grpcPort())
             .executor(handlers)
             .maxInboundMessageSize(16 * 1024 * 1024)
             .addService(
+                ServerInterceptors.intercept(new KvServiceImpl(backend, metrics), deadlines))
+            .addService(
                 ServerInterceptors.intercept(
-                    new KvServiceImpl(backend, KvServiceImpl.RequestObserver.NONE), deadlines))
-            .addService(ServerInterceptors.intercept(new AdminServiceImpl(backend), deadlines));
+                    new AdminServiceImpl(backend, metrics::snapshot), deadlines));
     if (raft != null) {
       builder.addService(new RaftServiceImpl(raft::groupNode));
     }
@@ -111,12 +119,15 @@ public final class VeloKvServer implements AutoCloseable {
     if (raft != null) {
       raft.start();
     }
+    MetricsHttpServer metricsServer =
+        MetricsHttpServer.start(config.metricsPort(), metrics, backend::healthy);
     LOG.info(
-        "VeloKV node {} listening on port {} ({} mode)",
+        "VeloKV node {} listening on port {} ({} mode), metrics on port {}",
         config.nodeId(),
         grpc.getPort(),
-        raft == null ? "standalone" : "raft");
-    return new VeloKvServer(config, backend, grpc, handlers, scheduler);
+        raft == null ? "standalone" : "raft",
+        metricsServer.port());
+    return new VeloKvServer(config, backend, grpc, handlers, scheduler, metricsServer);
   }
 
   // Creates the single-engine development backend (standalone=true).
@@ -132,6 +143,11 @@ public final class VeloKvServer implements AutoCloseable {
   // Returns the port the server is bound to (useful when the config asked for port 0).
   public int port() {
     return grpc.getPort();
+  }
+
+  // Returns the port of the metrics HTTP server.
+  public int metricsPort() {
+    return metricsServer.port();
   }
 
   // Returns the configuration this node runs with.
@@ -156,6 +172,7 @@ public final class VeloKvServer implements AutoCloseable {
       Thread.currentThread().interrupt();
       grpc.shutdownNow();
     }
+    metricsServer.close();
     backend.close();
     handlers.shutdown();
     scheduler.shutdownNow();

@@ -2,6 +2,7 @@ package io.velokv.server.api;
 
 import io.velokv.proto.ClusterConfigResponse;
 import io.velokv.proto.ClusterStatusResponse;
+import io.velokv.server.metrics.VeloKvMetrics;
 import io.velokv.storage.engine.KeyValue;
 import java.util.List;
 import java.util.Optional;
@@ -34,6 +35,12 @@ public interface KvBackend extends AutoCloseable {
 
   // Returns routing information for smart clients.
   ClusterConfigResponse config();
+
+  // Registers this backend's Raft and storage gauges.
+  void bindMetrics(VeloKvMetrics metrics);
+
+  // Returns true when storage is open and every shard knows its leader.
+  boolean healthy();
 
   // Releases storage and stops background work.
   @Override

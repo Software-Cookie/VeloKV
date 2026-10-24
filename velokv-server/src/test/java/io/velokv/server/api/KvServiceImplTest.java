@@ -18,6 +18,7 @@ import io.velokv.proto.ClusterStatusRequest;
 import io.velokv.proto.DeleteRequest;
 import io.velokv.proto.GetRequest;
 import io.velokv.proto.KvServiceGrpc;
+import io.velokv.proto.NodeMetrics;
 import io.velokv.proto.PutRequest;
 import io.velokv.proto.RequestHeader;
 import io.velokv.proto.ScanRequest;
@@ -59,7 +60,7 @@ class KvServiceImplTest {
         InProcessServerBuilder.forName(name)
             .directExecutor()
             .addService(ServerInterceptors.intercept(new KvServiceImpl(backend, obs), deadlines))
-            .addService(new AdminServiceImpl(backend))
+            .addService(new AdminServiceImpl(backend, NodeMetrics::getDefaultInstance))
             .build()
             .start();
     channel = InProcessChannelBuilder.forName(name).directExecutor().build();

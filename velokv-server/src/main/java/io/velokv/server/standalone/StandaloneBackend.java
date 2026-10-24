@@ -5,6 +5,7 @@ import io.velokv.proto.ClusterStatusResponse;
 import io.velokv.proto.NodeInfo;
 import io.velokv.proto.ShardStatus;
 import io.velokv.server.api.KvBackend;
+import io.velokv.server.metrics.VeloKvMetrics;
 import io.velokv.storage.engine.KeyValue;
 import io.velokv.storage.engine.LsmEngine;
 import java.util.List;
@@ -82,6 +83,18 @@ public final class StandaloneBackend implements KvBackend {
         .addNodes(NodeInfo.newBuilder().setNodeId(nodeId).setAddress(address))
         .putLeaders(0, nodeId)
         .build();
+  }
+
+  // Registers the engine's storage gauges as shard 0.
+  @Override
+  public void bindMetrics(VeloKvMetrics metrics) {
+    metrics.bindStorage(0, engine::stats);
+  }
+
+  // A standalone node is healthy while it runs.
+  @Override
+  public boolean healthy() {
+    return true;
   }
 
   // Closes the engine.

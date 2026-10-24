@@ -119,6 +119,21 @@ class CompactionTest {
   }
 
   @Test
+  void closingWhileCompactionIsQueuedIsClean() {
+    // Regression test: a compaction queued right before close() used to fail with "engine is
+    // closed" and be reported as a background error.
+    for (int attempt = 0; attempt < 5; attempt++) {
+      LsmEngine engine = LsmEngine.open(options(true));
+      writeRounds(engine, 5);
+      engine.close();
+      try (LsmEngine reopened = LsmEngine.open(options(false))) {
+        assertThat(reopened.get(Bytes.utf8("key-0001"))).isPresent();
+        reopened.put(Bytes.utf8("still-writable"), Bytes.utf8("yes"));
+      }
+    }
+  }
+
+  @Test
   void readsDuringCompactionNeverFail() throws Exception {
     try (LsmEngine engine = LsmEngine.open(options(false))) {
       writeRounds(engine, 8);

@@ -22,6 +22,7 @@ class GracefulShutdownTest {
   void serverStartsOnFreePortServesAndShutsDownCleanly() {
     Properties p = new Properties();
     p.setProperty("grpc.port", "0");
+    p.setProperty("metrics.port", "0");
     p.setProperty("standalone", "true");
     p.setProperty("data.dir", dir.toString());
     NodeConfig config = NodeConfig.fromProperties(p, Map.of());

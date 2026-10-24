@@ -1,0 +1,20 @@
+server:
+  port: ${PORT:8080}
+
+spring:
+  application:
+    name: velokv-dashboard
+  mvc:
+    async:
+      request-timeout: -1
+
+# Comma-separated gRPC addresses of the VeloKV nodes (override with VELOKV_SERVERS).
+velokv:
+  servers: ${VELOKV_SERVERS:localhost:9091,localhost:9092,localhost:9093}
+  poll-millis: 1000
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health

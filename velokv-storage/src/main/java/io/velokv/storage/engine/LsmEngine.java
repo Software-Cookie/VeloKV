@@ -320,6 +320,7 @@ public final class LsmEngine implements AutoCloseable {
   // Waits for running background jobs, then closes the WAL, manifest and every SSTable.
   @Override
   public void close() {
+    jobs.stopAccepting();
     if (!holder.markClosed()) {
       return;
     }

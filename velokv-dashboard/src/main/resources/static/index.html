@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VeloKV Dashboard</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span class="logo">V</span>
+      <div>
+        <h1>VeloKV</h1>
+        <p class="sub">Distributed key-value store &middot; Raft + LSM-tree</p>
+      </div>
+    </div>
+    <div id="conn" class="pill">connecting&hellip;</div>
+  </header>
+
+  <main>
+    <section class="kpis">
+      <div class="kpi">
+        <span class="label">Throughput</span>
+        <span class="value" id="ops">&ndash;</span>
+        <span class="unit">ops / s</span>
+        <svg class="spark" id="opsSpark" viewBox="0 0 300 40" preserveAspectRatio="none"></svg>
+      </div>
+      <div class="kpi">
+        <span class="label">p99 latency</span>
+        <span class="value" id="p99">&ndash;</span>
+        <span class="unit">ms (worst node)</span>
+        <svg class="spark" id="p99Spark" viewBox="0 0 300 40" preserveAspectRatio="none"></svg>
+      </div>
+      <div class="kpi">
+        <span class="label">Nodes up</span>
+        <span class="value" id="up">&ndash;</span>
+        <span class="unit" id="upUnit">of &ndash;</span>
+      </div>
+      <div class="kpi">
+        <span class="label">Shards with a leader</span>
+        <span class="value" id="led">&ndash;</span>
+        <span class="unit" id="ledUnit">of &ndash;</span>
+      </div>
+    </section>
+
+    <section>
+      <h2>Nodes</h2>
+      <div class="nodes" id="nodes"></div>
+    </section>
+
+    <section>
+      <h2>Shards</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Shard</th><th>Leader</th><th>Term</th><th>Commit index</th>
+              <th>Last applied</th><th>SSTables</th><th>Replicas</th>
+            </tr>
+          </thead>
+          <tbody id="shards"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <footer>Updated <span id="updated">&ndash;</span> &middot; data from AdminService.ClusterStatus every second</footer>
+  <script src="app.js"></script>
+</body>
+</html>

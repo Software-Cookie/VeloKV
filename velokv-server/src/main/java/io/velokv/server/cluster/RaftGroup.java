@@ -14,6 +14,7 @@ import io.velokv.server.statemachine.KvStateMachine;
 import io.velokv.server.transport.GrpcRaftTransport;
 import io.velokv.server.transport.PeerChannels;
 import io.velokv.storage.engine.EngineOptions;
+import io.velokv.storage.engine.EngineStats;
 import io.velokv.storage.engine.KeyValue;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -139,6 +140,15 @@ public final class RaftGroup implements AutoCloseable {
       return KvResult.parseFrom(bytes);
     } catch (InvalidProtocolBufferException e) {
       throw new CompletionException(e);
+    }
+  }
+
+  // Returns engine statistics, or zeros while the engine is being replaced by a snapshot.
+  public EngineStats engineStats() {
+    try {
+      return stateMachine.engine().stats();
+    } catch (IllegalStateException e) {
+      return new EngineStats(0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
     }
   }
 
