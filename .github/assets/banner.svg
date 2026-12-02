@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1280 320" width="1280" height="320" role="img" aria-label="VeloKV: A distributed, strongly consistent key-value database" font-family="'Segoe UI', Inter, -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif">
+<title>VeloKV: A distributed, strongly consistent key-value database</title>
+<style>
+  
+  .tb{transform-box:fill-box;transform-origin:center}
+  .pulse{animation:pulse 2s ease-out infinite}@keyframes pulse{0%{transform:scale(.8);opacity:1}100%{transform:scale(2);opacity:0}}
+  .pop{animation:pop .9s cubic-bezier(.2,.9,.25,1.2) both;transform-box:fill-box;transform-origin:center}
+  .float{animation:float 6s ease-in-out 1s infinite}
+  .up{animation:up .8s cubic-bezier(.2,.8,.2,1) both}
+  .grow{animation:grow .9s cubic-bezier(.2,.8,.2,1) .55s both;transform-box:fill-box;transform-origin:left center}
+  .sheen{animation:sheen 7s ease-in-out 1.4s infinite}
+  .drift{animation:drift 12s ease-in-out infinite alternate}
+  .drift2{animation:drift 15s ease-in-out infinite alternate-reverse}
+  @keyframes pop{from{opacity:0;transform:scale(.55) rotate(-8deg)}to{opacity:1;transform:none}}
+  @keyframes float{50%{transform:translateY(-7px)}}
+  @keyframes up{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+  @keyframes grow{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+  @keyframes sheen{0%{transform:skewX(-18deg) translateX(0)}45%,100%{transform:skewX(-18deg) translateX(2000px)}}
+  @keyframes drift{to{transform:translate(-60px,25px)}}
+  @media (prefers-reduced-motion: reduce){*{animation:none!important}}
+</style>
+<defs>
+    <linearGradient id="bg-velokv" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0b1222"/><stop offset="1" stop-color="#1c2a4a"/></linearGradient>
+    <linearGradient id="ac-velokv" x1="0" x2="1"><stop offset="0" stop-color="#4f8cff"/><stop offset="1" stop-color="#22d3ee"/></linearGradient>
+    <linearGradient id="sh-velokv" x1="0" x2="1"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity=".09"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+    <pattern id="dots-velokv" width="26" height="26" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.2" fill="#fff" fill-opacity=".09"/></pattern>
+    <filter id="blur-velokv" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="55"/></filter>
+    <filter id="shadow-velokv" x="-30%" y="-30%" width="160%" height="160%"><feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#000" flood-opacity=".35"/></filter>
+    <clipPath id="card-velokv"><rect width="1280" height="320" rx="28"/></clipPath><linearGradient id="t-velokv" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2f6fed"/><stop offset="1" stop-color="#173a8a"/></linearGradient></defs>
+
+    <g clip-path="url(#card-velokv)">
+      <rect width="1280" height="320" fill="url(#bg-velokv)"/>
+      <rect width="1280" height="320" fill="url(#dots-velokv)"/>
+      <g filter="url(#blur-velokv)">
+        <circle class="drift" cx="1110" cy="48" r="176" fill="#4f8cff" fill-opacity=".38"/>
+        <circle class="drift2" cx="860" cy="336" r="144" fill="#22d3ee" fill-opacity=".2"/>
+      </g>
+      <rect class="sheen" x="-420" y="-40" width="260" height="400" fill="url(#sh-velokv)" transform="skewX(-18)"/>
+    </g>
+    <rect x=".75" y=".75" width="1278.5" height="318.5" rx="27.5" fill="none" stroke="#fff" stroke-opacity="0.12" stroke-width="1.5"/>
+<g transform="translate(76 70)"><g class="pop"><g class="float" filter="url(#shadow-velokv)"><g transform="scale(1.8)"><rect width="100" height="100" rx="24" fill="url(#t-velokv)"/><rect x=".75" y=".75" width="98.5" height="98.5" rx="23.5" fill="none" stroke="#fff" stroke-opacity=".14" stroke-width="1.5"/>
+      <path d="M27 30l23 44 23-44" stroke="#fff" stroke-width="10" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle class="pulse tb" cx="50" cy="74" r="9" fill="none" stroke="#22d3ee" stroke-width="3"/>
+      <circle cx="27" cy="30" r="7" fill="#22d3ee"/><circle cx="73" cy="30" r="7" fill="#22d3ee"/><circle cx="50" cy="74" r="7.5" fill="#fff"/></g></g></g></g>
+<text class="up" style="animation-delay:.25s" x="306" y="150" font-size="68" font-weight="800" fill="#fff" letter-spacing="-1">VeloKV</text>
+<rect class="grow" x="309" y="168" width="110" height="6" rx="3" fill="url(#ac-velokv)"/>
+<text class="up" style="animation-delay:.6s" x="308" y="215" font-size="25" fill="#fff" fill-opacity=".8">A distributed, strongly consistent key-value database</text>
+<g class="up" style="animation-delay:0.95s">
+      <rect x="308" y="240" width="87" height="34" rx="17" fill="#fff" fill-opacity=".08" stroke="#fff" stroke-opacity=".2"/>
+      <circle cx="322.25" cy="257" r="3.3" fill="#4f8cff"/>
+      <text x="329.75" y="262.4" font-size="15" font-weight="600" fill="#fff" fill-opacity=".9">Java 21</text></g><g class="up" style="animation-delay:1.07s">
+      <rect x="407" y="240" width="62" height="34" rx="17" fill="#fff" fill-opacity=".08" stroke="#fff" stroke-opacity=".2"/>
+      <circle cx="421.25" cy="257" r="3.3" fill="#22d3ee"/>
+      <text x="428.75" y="262.4" font-size="15" font-weight="600" fill="#fff" fill-opacity=".9">Raft</text></g><g class="up" style="animation-delay:1.19s">
+      <rect x="481" y="240" width="96" height="34" rx="17" fill="#fff" fill-opacity=".08" stroke="#fff" stroke-opacity=".2"/>
+      <circle cx="495.25" cy="257" r="3.3" fill="#4f8cff"/>
+      <text x="502.75" y="262.4" font-size="15" font-weight="600" fill="#fff" fill-opacity=".9">LSM-tree</text></g><g class="up" style="animation-delay:1.31s">
+      <rect x="589" y="240" width="62" height="34" rx="17" fill="#fff" fill-opacity=".08" stroke="#fff" stroke-opacity=".2"/>
+      <circle cx="603.25" cy="257" r="3.3" fill="#22d3ee"/>
+      <text x="610.75" y="262.4" font-size="15" font-weight="600" fill="#fff" fill-opacity=".9">gRPC</text></g><g class="up" style="animation-delay:1.43s">
+      <rect x="663" y="240" width="113" height="34" rx="17" fill="#fff" fill-opacity=".08" stroke="#fff" stroke-opacity=".2"/>
+      <circle cx="677.25" cy="257" r="3.3" fill="#4f8cff"/>
+      <text x="684.75" y="262.4" font-size="15" font-weight="600" fill="#fff" fill-opacity=".9">Prometheus</text></g>
+</svg>

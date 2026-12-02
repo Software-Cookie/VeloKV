@@ -1,6 +1,22 @@
-# VeloKV
+<div align="center">
 
-**A distributed, strongly consistent key-value database written from scratch in Java 21.**
+<img src=".github/assets/banner.svg" alt="VeloKV: a distributed, strongly consistent key-value database" width="100%">
+
+<br>
+
+[![CI](https://img.shields.io/github/actions/workflow/status/Software-Cookie/VeloKV/ci.yml?branch=main&style=for-the-badge&label=CI&logo=githubactions&logoColor=white)](https://github.com/Software-Cookie/VeloKV/actions/workflows/ci.yml)
+![Java 21](https://img.shields.io/badge/Java_21-1c2a4a?style=for-the-badge&logo=openjdk&logoColor=white)
+![Raft consensus](https://img.shields.io/badge/Raft_consensus-1c2a4a?style=for-the-badge)
+![LSM-tree](https://img.shields.io/badge/LSM--tree-1c2a4a?style=for-the-badge)
+![gRPC](https://img.shields.io/badge/gRPC-1c2a4a?style=for-the-badge&logo=grpc&logoColor=4285F4)
+![219k writes/s](https://img.shields.io/badge/219k_writes/s-22d3ee?style=for-the-badge)
+[![License](https://img.shields.io/badge/License-4f8cff?style=for-the-badge)](LICENSE)
+
+**[Features](#features) · [Performance](#performance) · [How it works](#how-it-works) · [Quick start](#quick-start-with-docker) · [CLI](#command-line-tool-reference) · [Deploy](#deploy-for-free)**
+
+</div>
+
+<br>
 
 VeloKV stores keys and values across a cluster of servers. It keeps every acknowledged write and keeps answering when a server crashes. You use it from a command-line tool, from Java with the included client library, or from any language over gRPC.
 
@@ -697,3 +713,10 @@ Stop the nodes and delete their `data.dir` folders, or run `docker compose down 
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+
+<div align="center">
+<br>
+<img src=".github/assets/footer.svg" width="100%" alt="">
+<sub>Built by <a href="https://github.com/Software-Cookie">Sivaprasad Pearlapaati</a> · <a href="https://sivaprasad.live">sivaprasad.live</a></sub>
+</div>
